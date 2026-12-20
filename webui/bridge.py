@@ -276,6 +276,10 @@ def prepare_home(home, release):
     data = home/"Data"
     (data/"Runtime").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(release, data/"Runtime/release-version.json")
+    feed = ROOT/"LauncherMaintenance/update-feed.json"
+    if feed.is_file() and not feed.is_symlink():
+        (home/"LauncherMaintenance").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(feed, home/"LauncherMaintenance/update-feed.json")
     return dict(PATH="/usr/bin:/bin", HOME=str(home), XDG_CONFIG_HOME=str(home/"config"),
                 HAJIMI_SESSION=str(home), LANG="C.UTF-8", DOTNET_CLI_TELEMETRY_OPTOUT="1")
 
@@ -1799,7 +1803,7 @@ class Bridge:
             worker = RedeemWorker(slot)
             self.redeem_stage, self.redeem_slot = stage, slot
             self.redeem_previous, self.redeem_worker = previous, worker
-            self.redeem_state = self._redeem_idle("正在准备下载")
+            self.redeem_state = dict(self._redeem_idle("正在准备下载"), state="checking")
 
             def run():
                 try:

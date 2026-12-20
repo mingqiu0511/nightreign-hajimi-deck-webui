@@ -1869,7 +1869,7 @@ for line in sys.stdin:
         with patch.object(bridge_module, "RedeemWorker", FakeRedeemWorker), \
              patch.object(bridge_module.subprocess, "run", side_effect=lambda cmd, **kw: shutil.copytree(cmd[3], cmd[4])):
             started = bridge.handle_command("skins.redeem.start", {"code": "TEST"})
-            self.assertIn(started["state"], ("idle", "downloading"))
+            self.assertIn(started["state"], ("checking", "downloading"))
             if bridge.redeem_thread:
                 bridge.redeem_thread.join(timeout=2)
             cancelled = bridge.handle_command("skins.redeem.cancel", {})
