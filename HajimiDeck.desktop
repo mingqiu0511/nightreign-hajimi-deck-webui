@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HajimiDeck WebUI
+Exec=/bin/sh -c "exec "$HOME/HajimiDeck/HajimiSteam.sh""
+Path=$HOME/HajimiDeck
+Terminal=false
+Icon=applications-games
+Categories=Game;

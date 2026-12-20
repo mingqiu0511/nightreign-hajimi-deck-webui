@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Keep C# input and generated sources out of the parent Deck.csproj glob. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NuGetAudit>false</NuGetAudit>
+    <!-- The checked-in app directory supplies the original reference DLLs for a local build. -->
+    <Launcher Condition="'$(Launcher)'==''">$(MSBuildProjectDirectory)/app</Launcher>
+    <OutputPath>app/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="DeckWeb.cs.in" />
+    <Compile Include="../Vault.cs" Link="Vault.cs" />
+    <Reference Include="NightreignModLauncher.Core" HintPath="$(Launcher)/NightreignModLauncher.Core.dll" />
+    <Reference Include="NightreignModLauncher.Infrastructure" HintPath="$(Launcher)/NightreignModLauncher.Infrastructure.dll" />
+  </ItemGroup>
+</Project>

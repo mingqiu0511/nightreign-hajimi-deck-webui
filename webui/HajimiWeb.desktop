@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=基米律法 · 原版复刻版
+Exec=/bin/sh -c "exec \"$HOME/HajimiDeck/webui/HajimiWeb.sh\""
+Path=$HOME/HajimiDeck
+Terminal=false

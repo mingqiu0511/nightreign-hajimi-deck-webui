@@ -1,0 +1,32 @@
+# Build & runtime artifacts
+bin/
+obj/
+__pycache__/
+*.pyc
+*.dll
+*.pdb
+*.exe
+*.so
+*.lock
+dist/
+*.tar
+*.tgz
+*.tar.gz
+*.zip
+
+# Original launcher proprietary assets (supplied locally by user)
+WebRoot/
+Data/
+compat/easytier-core
+compat/easytier-cli
+compat/ESL/
+compat/Network/
+
+# Private credentials, saves & local config
+*.enc*
+*.cred
+*.dpapi
+*.sl2
+*.log
+webui-config.json
+launcher-root.conf

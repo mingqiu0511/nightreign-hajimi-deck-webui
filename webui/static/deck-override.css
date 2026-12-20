@@ -1,0 +1,403 @@
+/* HajimiDeck Original UI Replica - Console-Grade Nightreign Dark-Gold Theme
+ * 1. Keeps 100% of original launcher visual design, colors, fonts, layout and all pages.
+ * 2. Reserves a clean 32px bottom dock outside #root so the legend bar NEVER overlaps UI content.
+ * 3. Refines focus ring, console-style etched controller glyphs, quick menu & virtual keyboard.
+ */
+
+/* --- Hide Windows-only window controls & resize handles on fullscreen Steam Deck --- */
+.window-controls,
+.win-resize,
+.resize-edge,
+.resize-handle {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+:root {
+  --deck-bar-h: 32px;
+  --deck-gold: #d9b574;
+  --deck-gold-soft: rgba(217, 181, 116, 0.34);
+  --deck-gold-line: rgba(217, 181, 116, 0.22);
+  --deck-surface: #13151b;
+  --deck-surface-2: #1b1e27;
+  --deck-ink: #ebe5d8;
+  --deck-ink-dim: rgba(226, 219, 204, 0.72);
+}
+
+html.deck-gamepad-mode,
+html.deck-gamepad-mode * {
+  cursor: none !important;
+}
+
+html,
+body {
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Confine the entire original launcher app cleanly above the 32px bottom bar */
+#root {
+  position: fixed !important;
+  inset: 0 0 var(--deck-bar-h) 0 !important;
+  height: calc(100vh - var(--deck-bar-h)) !important;
+  max-height: calc(100vh - var(--deck-bar-h)) !important;
+  overflow: hidden !important;
+}
+
+#root .page {
+  padding-bottom: 44px;
+}
+
+/* Keep sticky hall chat and fixed drawers strictly above the 32px bottom hint bar */
+.lobby-chat.is-hall {
+  height: calc(100vh - var(--titlebar, 36px) - var(--deck-bar-h) - 28px) !important;
+  max-height: calc(100vh - var(--titlebar, 36px) - var(--deck-bar-h) - 28px) !important;
+}
+
+.layout-top .lobby-chat.is-hall {
+  height: calc(100vh - 84px - var(--deck-bar-h) - 10px) !important;
+  max-height: calc(100vh - 84px - var(--deck-bar-h) - 10px) !important;
+}
+
+.friends-drawer,
+.messages-drawer {
+  bottom: var(--deck-bar-h) !important;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* --- Refined Dark-Gold Focus Ring --- */
+.deck-focus {
+  outline: 1.5px solid rgba(227, 192, 128, 0.92) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 3px rgba(217, 181, 116, 0.24), 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+  scroll-margin: 84px 28px !important;
+  position: relative;
+  z-index: 6;
+  transition: outline-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.deck-room-entered {
+  outline: 1.5px solid rgba(217, 181, 116, 0.55) !important;
+  outline-offset: 3px !important;
+  box-shadow: inset 0 0 0 1px rgba(217, 181, 116, 0.16) !important;
+}
+
+/* Emulate :hover reveal for cards/rows when focused via gamepad */
+.deck-focus .hover-actions,
+.deck-focus .card-actions,
+.deck-focus .row-actions,
+.deck-focus-ancestor .hover-actions,
+.deck-focus-ancestor .card-actions,
+.deck-focus-ancestor .row-actions {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+/* --- Console-Grade Bottom Legend Bar --- */
+#deck-hint-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--deck-bar-h);
+  z-index: 99980;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  background: linear-gradient(180deg, #13151c 0%, #0d0e13 100%);
+  border-top: 1px solid var(--deck-gold-line);
+  font-family: "Source Han Sans CN", system-ui, -apple-system, sans-serif;
+  font-size: 11.5px;
+  letter-spacing: 0.2px;
+  color: var(--deck-ink-dim);
+  pointer-events: none;
+}
+
+#deck-hint-bar .deck-hints-left,
+#deck-hint-bar .deck-hints-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.deck-hint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* Subtle etched controller keycaps instead of gaudy flat blocks */
+.deck-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--deck-ink);
+  background: linear-gradient(180deg, #272b36 0%, #1a1d25 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.deck-badge.badge-a {
+  width: 18px;
+  padding: 0;
+  color: #a8e6be;
+  border-color: rgba(134, 219, 168, 0.45);
+}
+
+.deck-badge.badge-b {
+  width: 18px;
+  padding: 0;
+  color: #f0a8a8;
+  border-color: rgba(235, 134, 134, 0.45);
+}
+
+.deck-badge.badge-x {
+  width: 18px;
+  padding: 0;
+  color: #a6cbf7;
+  border-color: rgba(130, 178, 240, 0.45);
+}
+
+.deck-badge.badge-y {
+  width: 18px;
+  padding: 0;
+  color: #ebd48c;
+  border-color: rgba(226, 195, 108, 0.45);
+}
+
+.deck-badge.badge-bumper {
+  border-radius: 5px;
+  padding: 0 6px;
+  font-size: 10px;
+  color: rgba(235, 229, 216, 0.88);
+  border-color: rgba(217, 181, 116, 0.24);
+}
+
+#deck-hint-bar .deck-status-pill {
+  font-size: 11px;
+  color: rgba(217, 181, 116, 0.72);
+  letter-spacing: 0.4px;
+}
+
+/* --- Steam Deck Quick Menu & Select Overlay --- */
+#deck-quick-menu-backdrop {
+  position: fixed;
+  inset: 0 0 var(--deck-bar-h) 0;
+  z-index: 99988;
+  background: rgba(7, 8, 12, 0.76);
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+#deck-quick-menu-backdrop.open {
+  display: flex;
+}
+
+#deck-quick-menu {
+  width: 340px;
+  background: linear-gradient(180deg, #191c25 0%, #12141b 100%);
+  border: 1px solid var(--deck-gold-soft);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--deck-ink);
+  font-family: "Source Han Sans CN", system-ui, sans-serif;
+}
+
+.deck-qm-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--deck-gold);
+  padding: 2px 4px 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+.deck-qm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deck-qm-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--deck-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  padding: 0 13px;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+.deck-qm-btn.deck-focus {
+  background: rgba(217, 181, 116, 0.16);
+  border-color: rgba(217, 181, 116, 0.55);
+  color: #fff8e7;
+}
+
+.deck-qm-btn.danger {
+  color: #f0b2b2;
+  border-color: rgba(220, 90, 90, 0.24);
+  background: rgba(180, 45, 45, 0.12);
+}
+
+.deck-qm-btn.danger.deck-focus {
+  background: rgba(200, 55, 55, 0.26);
+  border-color: rgba(240, 120, 120, 0.65);
+  color: #ffe4e4;
+}
+
+/* --- Steam Deck On-Screen Virtual Keyboard --- */
+#deck-vkbd-backdrop {
+  position: fixed;
+  inset: 0 0 var(--deck-bar-h) 0;
+  z-index: 99990;
+  background: rgba(7, 8, 12, 0.78);
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 18px 14px;
+}
+
+#deck-vkbd-backdrop.open {
+  display: flex;
+}
+
+#deck-vkbd {
+  width: min(1100px, 96vw);
+  background: linear-gradient(180deg, #181b24 0%, #11131a 100%);
+  border: 1px solid var(--deck-gold-soft);
+  border-radius: 12px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  padding: 12px 14px 14px;
+  color: var(--deck-ink);
+  font-family: "Source Han Sans CN", system-ui, sans-serif;
+}
+
+.deck-vkbd-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.deck-vkbd-label {
+  font-size: 12px;
+  color: var(--deck-gold);
+  white-space: nowrap;
+}
+
+.deck-vkbd-preview {
+  flex: 1;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: #0c0d12;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 14px;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+
+.deck-vkbd-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 16px;
+  background: var(--deck-gold);
+  margin-left: 1px;
+  animation: deckBlink 1s steps(1) infinite;
+}
+
+@keyframes deckBlink {
+  50% { opacity: 0; }
+}
+
+.deck-vkbd-mode {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  background: rgba(217, 181, 116, 0.12);
+  border: 1px solid rgba(217, 181, 116, 0.28);
+  color: var(--deck-gold);
+}
+
+.deck-vkbd-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deck-vkbd-row {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
+.deck-vkbd-key {
+  flex: 1;
+  min-width: 44px;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, #242834 0%, #1b1e28 100%);
+  color: var(--deck-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition: transform 0.08s ease, background 0.1s ease, border-color 0.1s ease;
+}
+
+.deck-vkbd-key.wide { flex: 1.6; }
+.deck-vkbd-key.space { flex: 4.2; }
+.deck-vkbd-key.accent {
+  background: linear-gradient(180deg, rgba(217, 181, 116, 0.24) 0%, rgba(173, 137, 74, 0.18) 100%);
+  border-color: rgba(217, 181, 116, 0.42);
+  color: #f7e1b5;
+}
+
+.deck-vkbd-key.active {
+  background: linear-gradient(180deg, #e2c185 0%, #c69f5c 100%);
+  color: #14151b;
+  border-color: #f6e4bc;
+  font-weight: 700;
+  transform: scale(1.03);
+  box-shadow: 0 0 14px rgba(217, 181, 116, 0.35);
+}

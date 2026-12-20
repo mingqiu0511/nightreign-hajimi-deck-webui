@@ -1,0 +1,633 @@
+global using System;
+global using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net.Http;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using NightreignModLauncher.Core.Models;
+using NightreignModLauncher.Infrastructure;
+using NightreignModLauncher.Infrastructure.Services;
+
+// Social RPCs share one isolated session. No credentials in arguments, environment, or error output.
+if (args.Length != 1) return 2;
+var command = args[0];
+var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+var home = Environment.GetEnvironmentVariable("HAJIMI_SESSION");
+bool converter = command is "skins.user.inspect" or "skins.user.import";
+bool preview = command == "--skin-preview";
+if (preview ? string.IsNullOrEmpty(home) || !Path.GetFileName(home).StartsWith("hajimi-skins-")
+    : converter ? !OperatingSystem.IsWindows() || home?.StartsWith(@"Z:\run\user\") != true
+              : !OperatingSystem.IsLinux() || home?.StartsWith("/run/user/") != true) return 3;
+try {
+    var paths = new DataPaths(Path.Combine(home,"Data"));
+    var vault = Path.Combine(home, "account.enc");
+    var skinWorker = preview || command == "--skins";
+    var worker = skinWorker || command == "--worker";
+    var writer = Console.Out;
+    Console.SetOut(TextWriter.Null);
+    var key = worker ? JsonNode.Parse(Console.ReadLine())!["key"].GetValue<string>() : Console.ReadLine();
+    if (!preview && key.Length > 0 && File.Exists(vault)) Vault.Load(Path.Combine(paths.Root,"Lobby"),vault,key);
+    key = null;
+    if (skinWorker) {
+        // Keep the original SkinLibrary (including its last account check) alive.
+        // Only the explicit queries below may reach the launcher's command dispatcher.
+        var http = new LauncherHttp();
+        if (preview) http.BlockUntilReset();
+        var profiles = new ProfileService(paths);
+        var runtime = new RuntimeManifestService(paths);
+        var settings = new SettingsService(paths);
+        var logs = new RunLogService(paths);
+        var launch = new LaunchService(paths,profiles,runtime,settings,logs,()=>false);
+        using var platform = new DeckPlatform(home);
+        var lan = new OneClickLanService(paths,platform,home);
+        var steam = new SpecialSteamService(paths,lan,platform,home);
+        using var lobby = new LobbyService(paths,lan,steam,new LanPartyService(paths,lan,()=>false),
+            new DeckGameClient(),steam:platform.ResolveSteamInstallation,identity:new LobbyIdentity(paths));
+        var app = new LauncherApplicationService(profiles,runtime,new ModLibraryService(paths,profiles),
+            settings,logs,launch,paths,lan,steam,lobby:lobby,http:http);
+        // The Windows inventory is read in place. No download bases or automatic drops.
+        var local = new SkinService(preview
+            ? new DataPaths(Environment.GetEnvironmentVariable("HAJIMI_PREVIEW_DATA")) : paths);
+        var ordinary = preview ? new SkinRedeemService(
+            new UpdateFeedService(paths,new QuickUpdateService(paths)),()=>local,f=>f(),
+            _=>Task.FromResult(Array.Empty<string>())) : null;
+        await DeckRpc.RunAsync(Console.In, writer, json, async (method, payload, token) => {
+            if (method == "deck.warmup") return new { pid=Environment.ProcessId };
+            // Read the two local inventories in this same long-lived process.
+            // SkinService.List() is the authoritative installed-package shape.
+            // WardrobePanel/outfits must never be converted into packs here.
+            if (method == "skins.list") return local.List();
+            if (method == "skins.user.list") return local.UserList();
+            if (method is not ("skins.library" or "skins.library.check" or "skins.art"
+                or "skins.motion" or "skins.portable.list" or "skins.shop"
+                or "skins.credits" or "skins.netdisk") && (preview || method != "sponsor.picks"))
+                throw new NotSupportedException();
+            if (preview) {
+                if (method == "skins.portable.list") return await ordinary.ListOrdinaryAsync(token);
+                if (method == "skins.library.check") method = "skins.library";
+            }
+            // Keep skins.shop on LauncherApplicationService.AccountService. It
+            // performs the same catalog filtering, ownership enrichment and
+            // avatar conversion as the Windows launcher. The local preview has
+            // LauncherHttp blocked, so this remains read-only and offline.
+            return await app.ExecuteAsync(method,JsonSerializer.SerializeToElement(payload,json),token);
+        });
+        return 0;
+    }
+    using var timeout = worker ? null : new CancellationTokenSource(TimeSpan.FromSeconds(50));
+    var ct = timeout?.Token ?? CancellationToken.None;
+    var input = worker ? new JsonObject() : JsonNode.Parse(Console.ReadLine())!.AsObject();
+    T Read<T>() => input.Deserialize<T>(json);
+    string Str(string name) => input[name]?.GetValue<string>() ?? "";
+    int Num(string name) => input[name].GetValue<int>();
+    bool Flag(string name) => input[name]?.GetValue<bool>() ?? false;
+    object output;
+    if (command.StartsWith("mods.") || command is "hud.layout.read" or "hud.layout.write"
+        or "coop.guard.read" or "coop.guard.write") {
+        var profiles = new ProfileService(paths);
+        var id = Str("entryId");
+        var cfg = input["config"]?.AsObject();
+        var rev = Str("revision");
+        using var client = new HttpClient();
+        output = command switch {
+            "mods.seamless.read" => await new SeamlessSettingsService(paths,profiles).ReadAsync(id,ct),
+            "mods.seamless.save" => await new SeamlessSettingsService(paths,profiles).SaveAsync(id,cfg,rev,ct),
+            "mods.fpsfov.read" => await new FpsFovSettingsService(paths,profiles).ReadAsync(id,ct),
+            "mods.fpsfov.save" => await new FpsFovSettingsService(paths,profiles).SaveAsync(id,cfg,rev,ct),
+            "mods.damagemeter.effects.read" => await new DamageMeterEffectsService(paths,profiles).ReadAsync(id,ct),
+            "mods.damagemeter.effects.save" => await new DamageMeterEffectsService(paths,profiles).SaveAsync(id,cfg,rev,ct),
+            "mods.revenant.logging.read" => await new RevenantLoggingService(paths,profiles).ReadAsync(id,ct),
+            "mods.revenant.logging.save" => await new RevenantLoggingService(paths,profiles).SaveAsync(id,(input["enabled"] ?? cfg?["enabled"]).GetValue<bool>(),rev,ct),
+            "mods.redirector.read" => await new ServerRedirectorService(paths,profiles,client).ReadAsync(id,ct),
+            "mods.redirector.save" => await new ServerRedirectorService(paths,profiles,client).SaveAsync(id,rev,Str("serverUrl"),Str("password"),Str("customShardName"),Flag("useAltSave"),ct),
+            "mods.redirector.status" => await new ServerRedirectorService(paths,profiles,client).ReadAsync(id,ct),
+            "mods.nighter.read" => LocalPluginConfig(paths,"nighter",id,cfg,false),
+            "mods.nighter.save" => LocalPluginConfig(paths,"nighter",id,cfg,true),
+            "hud.layout.read" => LocalPluginConfig(paths,"hud.layout",id,cfg,false),
+            "hud.layout.write" => LocalPluginConfig(paths,"hud.layout",id,cfg,true),
+            "coop.guard.read" => LocalPluginConfig(paths,"coop.guard",id,cfg,false),
+            "coop.guard.write" => LocalPluginConfig(paths,"coop.guard",id,cfg,true),
+            _ => throw new NotSupportedException()
+        };
+    } else if (command == "saves.characters") {
+        var save = new SaveFileService(paths,Path.Combine(home,"save"),()=>false,
+            Path.Combine(home,"coop.ini"),()=>Str("account"));
+        output = await save.GetCharactersAsync(Str("sourceId"),ct);
+    } else if (command.StartsWith("records.")) {
+        var service = new BattleRecordsService(paths);
+        output = command=="records.list" ? await service.ListAsync(ct) : await service.ReadAsync(Str("file"),ct);
+    } else if (command.StartsWith("skins.")) {
+        var skins = new SkinService(paths);
+        var redeem = new SkinRedeemService(new UpdateFeedService(paths,new QuickUpdateService(paths)),
+            ()=>skins,f=>f(), _=>Task.FromResult(Array.Empty<string>()));
+        int PortableModel() {
+            if (input["model"] is JsonValue model && model.TryGetValue<int>(out var value)) return value;
+            var id = Str("id");
+            if (int.TryParse(id, out value)) return value;
+            throw new ArgumentException("portable skin model is required");
+        }
+        output = command switch {
+            "skins.list" => skins.List(),
+            "skins.user.list" => skins.UserList(),
+            "skins.importLicense" => skins.ImportLicense(Str("path")),
+            "skins.inspect" => skins.Inspect(Str("path")),
+            "skins.uninstall" => skins.Uninstall(Str("packageId")),
+            "skins.user.rename" => skins.UserRename(Num("slot"),Str("name")),
+            "skins.user.delete" => skins.UserDelete(Num("slot")),
+            "skins.portable.get" => await PortableGetAsync(redeem,PortableModel(),Flag("full"),ct),
+            "skins.portable.remove" => await PortableRemoveAsync(redeem,PortableModel(),ct),
+            "skins.user.inspect" => skins.UserInspect(Str("path"),Str("game")),
+            "skins.user.import" => skins.UserImport(Str("path"),input["sets"].AsArray()
+                .Select(s=>(s["key"].GetValue<string>(),s["name"].GetValue<string>())).ToArray(),Str("game")),
+            _ => throw new NotSupportedException()
+        };
+    } else {
+        var ids = new LobbyIdentity(paths);
+        using var platform = new DeckPlatform(home);
+        var lan = new OneClickLanService(paths,platform,home);
+        platform.Discovery = lan;
+        // Restore preferences on top of fresh launcher defaults. Room credentials
+        // and imported codes are confined to the private runtime directory.
+        if (Environment.GetEnvironmentVariable("HAJIMI_LAN_OPTIONS") is string options) {
+            try {
+                // The stock SaveAsync requires both fields even before the first
+                // manual room. Never rejoin an old room implicitly on restart.
+                var fresh=LanConfiguration.CreateDefault() with {
+                    RoomName="hjm-"+Guid.NewGuid().ToString("N")[..10],
+                    RoomPassword=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12))
+                };
+                var settings=JsonSerializer.SerializeToNode(fresh,json).AsObject();
+                foreach (var entry in JsonNode.Parse(options).AsObject())
+                    if (settings.ContainsKey(entry.Key) && entry.Key is not ("roomName" or "roomPassword"))
+                        settings[entry.Key]=entry.Value?.DeepClone();
+                await lan.SaveAsync(settings.Deserialize<LanSettings>(json),ct);
+            } catch (Exception) when (!ct.IsCancellationRequested) {
+                // Old relay formats should not prevent a Steam-only session.
+            }
+        }
+        var special = new SpecialSteamService(paths,lan,platform,home);
+        var party = new LanPartyService(paths,lan,()=>platform.Playing);
+        using var lobby = new LobbyService(paths,lan,special,party,new DeckGameClient(platform),
+            steam:platform.ResolveSteamInstallation,identity:ids,activeSteam:()=>platform.SteamId);
+        Func<SkinService> wardrobe = () => new SkinService(paths);
+        var redeem = new SkinRedeemService(new UpdateFeedService(paths,new QuickUpdateService(paths)),wardrobe,f=>f());
+        using var account = new AccountService(paths,lobby,redeem,wardrobe);
+        var socialHttp = new LauncherHttp();
+        var socialHandler = socialHttp.Handler(()=>new SocketsHttpHandler());
+        using var socialClient = new LobbyClient(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
+            LobbyClient.DefaultBase,socialHandler) { Release = () => lobby.ReleaseId };
+        var ratings = new RatingsService(paths,socialClient);
+        var feedbackSettings = FeedbackSettingsFromEnvironment();
+        var surveys = new SurveyService(paths,socialHandler,()=>feedbackSettings,
+            ()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
+            ()=>ReleaseIdentity.Read(Path.GetDirectoryName(paths.Root) ?? paths.Root));
+        var feedbackTracker = new FeedbackTrackerService(paths,socialHandler,()=>feedbackSettings);
+        var records = new BattleRecordsService(paths);
+        var saveFiles = new SaveFileService(paths,Path.Combine(home,"save"),()=>false,
+            Path.Combine(home,"coop.ini"),()=>Str("account"));
+        bool profileReady = false;
+        LobbyJoinProgress steamJoin = null;
+
+        async Task<object> Execute(CancellationToken ct) {
+            if (command is "lobby.close" or "lobby.host" or "lobby.join" or "lobby.join.cancel"
+                or "lobby.match.start" or "account.logout") steamJoin = null;
+            if (command=="lobby.join.status" && steamJoin!=null) return steamJoin;
+            if (command=="records.list") return await records.ListAsync(ct);
+            if (command=="records.read") return await records.ReadAsync(Str("file"),ct);
+            var snapshot = ids.Account?.Last;
+            string Field(string field) => snapshot?[field] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+            var name = Field("nickname");
+            if (string.IsNullOrWhiteSpace(name)) name = Field("username");
+            if (!profileReady && (command is "account.status" or "lobby.me" or "lobby.host" or "lobby.join" ||
+                    command.StartsWith("sponsor.claim",StringComparison.Ordinal)) && !string.IsNullOrWhiteSpace(name)) {
+                try {
+                    await lobby.TakeAccountProfileAsync(snapshot,name,ct);
+                    profileReady = true;
+                } catch (Exception) when (command=="lobby.me") {
+                    // A missing network avatar must not prevent a local player card.
+                }
+            }
+            if (command=="lobby.me") {
+                var fallback = new LobbyMe(null,false,Field("avatar"),Field("avatarUrl"),false,name,null,null);
+                if (ids.Account is null) return fallback;
+                try {
+                    var me = await lobby.MeAsync(ct);
+                    return string.IsNullOrWhiteSpace(me.PlayerName) ? me with { PlayerName=name } : me;
+                } catch (Exception) {
+                    return fallback;
+                }
+            }
+            if (command=="lobby.join") {
+                var result = await lobby.JoinAsync(Read<LobbyJoinRequest>(),ct);
+                if (result is LobbyJoinProgress { Done:true, Launch:true, Failed:false } done)
+                    steamJoin=done;
+                return result;
+            }
+            return command switch {
+                "account.logout" => await account.LogoutAsync(ct),
+                "account.status" => await account.StatusAsync(ct),
+                "account.look" => await ServiceCall(account,"SetLookAsync",input,json,ct),
+                "account.changePassword" => await ServiceCall(account,"ChangePasswordAsync",input,json,ct),
+                "account.newRecoveryCode" => await ServiceCall(account,"NewRecoveryCodeAsync",input,json,ct),
+                "account.removeDevice" => await ServiceCall(account,"RemoveDeviceAsync",input,json,ct),
+                "sponsor.claims" => await account.ClaimsAsync(ct),
+                "sponsor.claim.submit" => await account.SubmitClaimAsync(Read<SponsorClaimRequest>(),ct),
+                "sponsor.claim.withdraw" => await account.WithdrawClaimAsync(Read<SponsorClaimWithdrawRequest>(),ct),
+                "sponsor.picks" => await account.PicksAsync(Read<SponsorPicksRequest>().For,ct),
+                "sponsor.pick" => await account.TakePickAsync(Read<SponsorPickRequest>(),ct),
+                "ratings.query" => await ratings.QueryAsync(JsonSerializer.Deserialize<JsonElement>(input.ToJsonString(),json),ct),
+                "ratings.rate" => await ratings.RateAsync(JsonSerializer.Deserialize<JsonElement>(input.ToJsonString(),json),ct),
+                "ratings.board" => await ratings.BoardAsync(JsonSerializer.Deserialize<JsonElement>(input.ToJsonString(),json),ct),
+                "surveys.context" => FeedbackConfigured(feedbackSettings)
+                    ? await surveys.ContextAsync(ct) : OfflineSurvey(),
+                "surveys.submit" => FeedbackConfigured(feedbackSettings)
+                    ? await surveys.SubmitAsync(JsonSerializer.Deserialize<JsonElement>(input.ToJsonString(),json),ct)
+                    : OfflineFeedback(),
+                "feedback.tracker" => FeedbackConfigured(feedbackSettings)
+                    ? await feedbackTracker.GetAsync(Flag("refresh"),ct) : OfflineFeedback(),
+                "feedback.config" => FeedbackConfig(feedbackSettings),
+                "account.friends" => await account.FriendsAsync(ct),
+                "account.friends.add" => await account.AddFriendAsync(Read<FriendAddRequest>(),ct),
+                "account.friends.act" => await account.ActOnFriendAsync(Read<FriendActRequest>(),ct),
+                "account.friends.note" => await account.SetFriendNoteAsync(Read<FriendNoteRequest>(),ct),
+                "account.friends.invite" => await account.InviteFriendAsync(Read<FriendRequest>(),ct),
+                "account.invite.dismiss" => await account.DismissInviteAsync(Read<FriendRequest>(),ct),
+                "account.inbox" => await account.InboxAsync(ct),
+                "account.dms" => await account.DmsAsync(Read<FriendDmRequest>(),ct),
+                "account.dms.send" => await account.SendDmAsync(Read<FriendDmSendRequest>(),ct),
+                "account.messages" => await account.MessagesAsync(ct),
+                "account.messages.read" => await account.ReadMessagesAsync(Read<AccountMessagesReadRequest>(),ct),
+                "account.messages.delete" => await account.DeleteMessageAsync(Read<AccountMessageRequest>(),ct),
+                "lobby.list" => await lobby.ListAsync(ct),
+                "lobby.room" => (await lobby.ListAsync(ct)).Rooms.FirstOrDefault(
+                    r=>r.Id==(Str("id")=="" ? Str("roomId") : Str("id"))),
+                "lobby.host" => await lobby.HostAsync(Read<LobbyHostRequest>(),ct),
+                "lobby.update" => await lobby.UpdateAsync(Read<LobbyUpdateRequest>(),ct),
+                "lobby.close" => await lobby.CloseAsync(ct),
+                "lobby.kick" => await lobby.KickAsync(Read<LobbyMemberRequest>(),ct),
+                "lobby.host.give" => await lobby.GiveHostAsync(Read<LobbyMemberRequest>(),ct),
+                "lobby.join.status" => lobby.JoinStatus(),
+                "lobby.join.cancel" => await lobby.CancelJoinAsync(ct),
+                "lobby.chat" => await lobby.ChatAsync(Read<LobbyChatRequest>(),ct),
+                "lobby.chat.send" => await lobby.ChatSendAsync(Read<LobbyChatSendRequest>(),ct),
+                "lobby.match.start" => await lobby.MatchStartAsync(Read<LobbyMatchStartRequest>(),ct),
+                "lobby.match.status" => lobby.MatchStatus(),
+                "lobby.match.answer" => await lobby.MatchAnswerAsync(Read<LobbyMatchAnswerRequest>(),ct),
+                "lobby.match.cancel" => await lobby.MatchCancelAsync(ct),
+                "lan.status" => await lan.GetStatusAsync(ct),
+                "lan.save" => await lan.SaveAsync(Read<LanSettings>(),ct),
+                "lan.room.copy" => lan.CreateRoomCode(input.Count==0 ? await lan.GetSettingsAsync(ct) : Read<LanSettings>()),
+                "lan.room.import" => await lan.ImportRoomAsync(Read<LanRoomImportRequest>(),ct),
+                "lan.start" => await lan.StartAsync(input.Count==0 ? await lan.GetSettingsAsync(ct) : Read<LanSettings>(),ct),
+                "lan.stop" => await lan.StopAsync(ct),
+                "lan.route" => await lan.SetRouteAsync(Read<LanRouteRequest>(),ct),
+                "lan.relays.catalog" => LanConfiguration.PanelRelays(),
+                "lan.relays.load" => RelayShares(),
+                "lan.relays.probe" => await RelayProbeService.ProbeAsync(Read<RelayProbeRequest>().RelayServers,ct),
+                "lan.party.status" => await party.GetStatusAsync(ct),
+                "special.status" => await special.GetStatusAsync(ct),
+                "special.identity.save" => await special.SaveIdentityAsync(Read<SpecialSteamIdentityRequest>(),ct),
+                "special.enter" => await special.EnterAsync(Read<SpecialSteamEnterRequest>(),ct),
+                "special.exit" => await special.ExitAsync(ct),
+                "special.prepareGame" => await special.PrepareGameAsync(ct),
+                "special.resume" => await special.ResumeAsync(ct),
+                "deck.launchMode" => new { lan=special.IsDirect, steamId=special.IsDirect ?
+                    (await special.GetStatusAsync(ct)).SteamId : "" },
+                "lobby.hall" => await lobby.HallAsync(Read<LobbyChatRequest>(),ct),
+                "lobby.hall.channels" => await lobby.HallChannelsAsync(ct),
+                "lobby.hall.send" => await lobby.HallSendAsync(Read<LobbyHallSendRequest>(),ct),
+                "lobby.tags" => await lobby.TagsAsync(Read<LobbyTagsRequest>(),ct),
+                "lobby.tags.set" => await ServiceCall(lobby,"SetTagsAsync",input,json,ct),
+                "lobby.tags.mine" => await ServiceCall(lobby,"MyTagsAsync",input,json,ct),
+                "lobby.fixed.save" => await ServiceCall(lobby,"SaveFixedAsync",input,json,ct),
+                "lobby.fixed.enter" => await ServiceCall(lobby,"EnterFixedAsync",input,json,ct),
+                "lobby.emotes" => await lobby.MyEmotesAsync(ct),
+                "lobby.emote" => await lobby.EmoteAsync(Read<LobbyEmoteRequest>(),ct),
+                "lobby.avatar" => await lobby.AvatarAsync(Read<LobbyAvatarRequest>(),ct),
+                "lobby.mates" => await lobby.MatesAsync(ct),
+                "lobby.player" => await lobby.PlayerAsync(Read<LobbyPlayerRequest>(),ct),
+                "lobby.player.run" => await ServiceCallAny(lobby,input,json,ct,"PlayerRunAsync","RunPlayerAsync"),
+                "lobby.avatar.set" => await ServiceCallAny(lobby,input,json,ct,"SetAvatarAsync","AvatarSetAsync"),
+                "lobby.voice.set" => await ServiceCallAny(lobby,input,json,ct,"SetVoiceAsync","VoiceSetAsync"),
+                "lobby.shout" => await ServiceCallAny(lobby,input,json,ct,"ShoutAsync"),
+                "lobby.group.create" => await ServiceCallAny(lobby,input,json,ct,"CreateGroupAsync","GroupCreateAsync"),
+                "lobby.group.join" => await ServiceCallAny(lobby,input,json,ct,"JoinGroupAsync","GroupJoinAsync"),
+                "lobby.group.members" => await ServiceCallAny(lobby,input,json,ct,"GroupMembersAsync","MembersAsync"),
+                "lobby.group.act" => await ServiceCallAny(lobby,input,json,ct,"GroupActAsync","ActGroupAsync"),
+                "lobby.emote.upload" => await ServiceCallAny(lobby,input,json,ct,"UploadEmoteAsync","EmoteUploadAsync"),
+                "lobby.emote.delete" => await ServiceCallAny(lobby,input,json,ct,"DeleteEmoteAsync","EmoteDeleteAsync"),
+                "lobby.report" => await ServiceCallAny(lobby,input,json,ct,"ReportAsync","ReportPlayerAsync"),
+                "lobby.taken" => await ServiceCallAny(lobby,input,json,ct,"TakenAsync","GetTakenAsync"),
+                "lobby.appeal" => await ServiceCallAny(lobby,input,json,ct,"AppealAsync"),
+                "lobby.banappeal" => await ServiceCallAny(lobby,input,json,ct,"BanAppealAsync"),
+                "saves.renameCharacter" => await saveFiles.RenameCharacterAsync(Read<SaveRenameRequest>(),ct),
+                _ => throw new NotSupportedException()
+            };
+        }
+
+        if (worker) {
+            await DeckRpc.RunAsync(Console.In, writer, json, async (method, payload, token) => {
+                if (method == "deck.warmup") return new { pid=Environment.ProcessId };
+                command = method;
+                input = payload;
+                try { return await Execute(token); }
+                finally { input = null; }
+            });
+            return 0;
+        }
+        output = await Execute(ct);
+    }
+    writer.WriteLine(JsonSerializer.Serialize(output,json));
+    return 0;
+} catch (NotSupportedException) {
+    return 4;
+} catch (Exception) {
+    return 1;
+}
+
+static async Task<object> ServiceCall(object service,string method,JsonObject payload,
+    JsonSerializerOptions json,CancellationToken ct) {
+    var candidates=service.GetType().GetMethods(BindingFlags.Public|BindingFlags.Instance)
+        .Where(x=>x.Name==method).OrderBy(x=>x.GetParameters().Length).ToArray();
+    if (candidates.Length==0) throw new MissingMethodException(service.GetType().Name,method);
+    Exception last=null;
+    foreach (var candidate in candidates) {
+        var parameters=candidate.GetParameters();
+        var values=new object[parameters.Length];
+        try {
+            for (var i=0;i<parameters.Length;i++) {
+                var type=parameters[i].ParameterType;
+                if (type==typeof(CancellationToken)) values[i]=ct;
+                else if (type==typeof(JsonObject)) values[i]=payload;
+                else if (type==typeof(JsonElement)) values[i]=JsonSerializer.Deserialize<JsonElement>(payload.ToJsonString(),json);
+                else values[i]=JsonSerializer.Deserialize(payload.ToJsonString(),type,json);
+            }
+            var result=candidate.Invoke(service,values);
+            if (result is Task task) {
+                await task.ConfigureAwait(false);
+                var property=task.GetType().GetProperty("Result",BindingFlags.Public|BindingFlags.Instance);
+                return property?.GetValue(task);
+            }
+            return result;
+        } catch (TargetInvocationException ex) {
+            last=ex.InnerException ?? ex;
+        } catch (Exception ex) {
+            last=ex;
+        }
+    }
+    throw last ?? new InvalidOperationException(method);
+}
+
+static async Task<object> ServiceCallAny(object service,JsonObject payload,
+    JsonSerializerOptions json,CancellationToken ct,params string[] methods) {
+    Exception last=null;
+    foreach (var method in methods) {
+        try { return await ServiceCall(service,method,payload,json,ct); }
+        catch (MissingMethodException ex) { last=ex; }
+    }
+    throw last ?? new NotSupportedException();
+}
+
+static async Task<object> PortableGetAsync(SkinRedeemService service,int model,bool full,CancellationToken ct) {
+    return await service.InstallOrdinaryAsync(model,ct);
+}
+
+static async Task<object> PortableRemoveAsync(SkinRedeemService service,int model,CancellationToken ct) {
+    return await service.UninstallOrdinaryAsync(model,ct);
+}
+
+static FeedbackServiceSettings FeedbackSettingsFromEnvironment() => new(
+    Environment.GetEnvironmentVariable("HAJIMI_FEEDBACK_TRACKER_URL") ?? "",
+    Environment.GetEnvironmentVariable("HAJIMI_FEEDBACK_SUBMIT_URL") ?? "",
+    Environment.GetEnvironmentVariable("HAJIMI_FEEDBACK_FORM_URL") ?? "",
+    Environment.GetEnvironmentVariable("HAJIMI_FEEDBACK_PAGE_URL") ?? "",
+    Environment.GetEnvironmentVariable("HAJIMI_FEEDBACK_RELAY_URL") ?? "");
+
+static bool ValidFeedbackUrl(string value) =>
+    Uri.TryCreate(value,UriKind.Absolute,out var uri) && uri.Scheme==Uri.UriSchemeHttps;
+static bool FeedbackConfigured(FeedbackServiceSettings settings) =>
+    ValidFeedbackUrl(settings.TrackerUrl) && ValidFeedbackUrl(settings.SubmitUrl);
+static object OfflineSurvey() => new { lastPlay=(object)null, survey=(object)null,
+    eligible=false, online=false, message="feedback service is not configured" };
+static object OfflineFeedback() => new { enabled=false, state="offline", items=Array.Empty<object>(),
+    online=false, message="feedback service is not configured" };
+static object FeedbackConfig(FeedbackServiceSettings settings) => new {
+    enabled=FeedbackConfigured(settings), trackerUrl=settings.TrackerUrl, submitUrl=settings.SubmitUrl,
+    formUrl=settings.FormUrl, pageUrl=settings.PageUrl, relayUrl=settings.RelayUrl };
+
+static object RelayShares() {
+    LanRelayLoad.Want();
+    return LanRelayLoad.Shares(LanConfiguration.Relays);
+}
+
+static object LocalPluginConfig(DataPaths paths,string key,string entry,JsonObject cfg,bool save) {
+    var candidates = key switch {
+        "nighter" => new[]{"Runtime/Native/Nighter/settings.ini","Runtime/Native/Nighter/nighter_settings.ini",
+                           "Runtime/Native/NightreignMod/settings.ini"},
+        "hud.layout" => new[]{"Runtime/Native/HudLayout/config.json","Runtime/Native/HUD/config.json"},
+        "coop.guard" => new[]{"Runtime/Native/CoopGuard/config.json","Runtime/Native/CoopGuard/settings.json"},
+        _ => Array.Empty<string>()
+    };
+    var path = candidates.Select(x=>Path.Combine(paths.Root,x.Replace('/',Path.DirectorySeparatorChar)))
+        .FirstOrDefault(x=>File.Exists(x) && !IsLink(x) && !ParentIsLink(x,paths.Root));
+    if (path is null) throw new NotSupportedException();
+    var jsonFile = Path.GetExtension(path).Equals(".json",StringComparison.OrdinalIgnoreCase);
+    JsonObject config;
+    if (jsonFile) {
+        config = JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new JsonObject();
+    } else {
+        config = new JsonObject();
+        foreach (var line in File.ReadAllLines(path)) {
+            var pair=line.Split('=',2);
+            if (pair.Length==2 && !pair[0].TrimStart().StartsWith('#') && !pair[0].TrimStart().StartsWith(';'))
+                config[pair[0].Trim()]=pair[1].Trim();
+        }
+    }
+    if (save) {
+        foreach (var item in cfg ?? new JsonObject()) config[item.Key]=item.Value?.DeepClone();
+        if (key=="nighter" && config["save_file_extension"] is null) config["save_file_extension"]="sixp218";
+        if (key=="nighter") {
+            var suffix = config["save_file_extension"]?.GetValue<string>();
+            if (!string.Equals(suffix,"sixp218",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("sixp218 is required");
+        }
+        var temp=path+".tmp-"+Guid.NewGuid().ToString("N");
+        if (jsonFile) File.WriteAllText(temp,config.ToJsonString(new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented=true }));
+        else {
+            var lines=File.ReadAllLines(path).ToList();
+            foreach (var item in config) {
+                var value = item.Value?.ToString() ?? "";
+                if (item.Key.Contains('\r') || item.Key.Contains('\n') ||
+                    value.Contains('\r') || value.Contains('\n'))
+                    throw new InvalidOperationException("INI values cannot contain newlines");
+                var replaced=false;
+                for (var i=0;i<lines.Count;i++) {
+                    var pair=lines[i].Split('=',2);
+                    if (pair.Length==2 && pair[0].Trim()==item.Key) { lines[i]=pair[0]+" = "+value; replaced=true; break; }
+                }
+                if (!replaced) lines.Add(item.Key+" = "+value);
+            }
+            File.WriteAllLines(temp,lines);
+        }
+        File.Move(temp,path,true);
+    }
+    var info=new FileInfo(path);
+    return new JsonObject { ["revision"]=$"{info.LastWriteTimeUtc.Ticks}:{info.Length}",
+        ["entryId"]=entry, ["supported"]=true, ["message"]="", ["config"]=config.DeepClone(),
+        ["configPath"]=path };
+}
+
+static bool IsLink(string path) => (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;
+static bool ParentIsLink(string path,string root) {
+    var current=Path.GetDirectoryName(path);
+    var basePath=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+    while (current is not null && Path.GetFullPath(current)+Path.DirectorySeparatorChar!=basePath) {
+        if (Directory.Exists(current) && IsLink(current)) return true;
+        current=Path.GetDirectoryName(current);
+    }
+    return false;
+}
+
+// Registry operations and Steam restarts are never appropriate on SteamOS.
+sealed class DeckPlatform(string home) : ISpecialSteamPlatform, ILanProcessHost, IDisposable {
+    readonly string compat = Environment.GetEnvironmentVariable("HAJIMI_COMPAT");
+    public string SteamId => Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "";
+    public bool Playing {
+        get {
+            var games=Process.GetProcessesByName("nightreign.exe");
+            foreach (var game in games) game.Dispose();
+            return games.Length!=0;
+        }
+    }
+    public SteamInstallation ResolveSteamInstallation() => new(
+        Environment.GetEnvironmentVariable("HAJIMI_STEAM") ?? "", "/usr/bin/steam", SteamId, "Deck", false);
+    public SpecialModeEvidence DetectCurrentMode() => new(false,"");
+    static LanProcessIdentity Identity(Process p) => new(p.Id,p.StartTime.ToUniversalTime());
+    public LanProcessIdentity CurrentProcessIdentity() {
+        using var self=Process.GetCurrentProcess();
+        return Identity(self);
+    }
+    public Task PrepareSpecialTransitionAsync(string root,CancellationToken ct) => throw new NotSupportedException();
+    public LanProcessIdentity LoaderParent(string root) => throw new NotSupportedException();
+    public SteamRegistrationSnapshot CaptureCanonicalRegistration() => throw new NotSupportedException();
+    public void RestoreSteamRegistration(SteamRegistrationSnapshot snapshot) => throw new NotSupportedException();
+    public LanProcessIdentity StartProcess(string path,IReadOnlyList<string> args,string cwd,bool hidden)
+        => throw new NotSupportedException();
+    public Task RestartSteamAsync(string exe,CancellationToken ct) => throw new NotSupportedException();
+
+    Process worker;
+    public OneClickLanService Discovery { private get; set; }
+    readonly CancellationTokenSource shutdown = new();
+    Task sync;
+    async Task SyncPeers(Process owned, CancellationToken token) {
+        // Keep discovery current even when the UI stops polling during gameplay.
+        while (!token.IsCancellationRequested && !owned.HasExited) {
+            try {
+                await Task.Delay(2000,token);
+                if (!owned.HasExited) await Discovery.SyncRunningGameDiscoveryAsync(token);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+            catch (Exception) {
+                if (token.IsCancellationRequested) break;
+                // A missed CLI sample should not discard the last working address list.
+            }
+        }
+    }
+    public bool IsSameProcess(LanProcessIdentity id) =>
+        worker is { HasExited:false } && Identity(worker)==id;
+    public LanProcessIdentity StartElevatedWorker(string path,IReadOnlyList<string> args) => StartWorker(path,args);
+    public LanProcessIdentity StartWorker(string path,IReadOnlyList<string> args) {
+        // The launcher supplies a session token, loopback RPC port and parent identity.
+        // Never execute its Windows path, forward elevation requests or invoke a shell.
+        if (args.Count!=6 || args[0]!="--lan-worker" || !Guid.TryParseExact(args[1],"N",out _)
+            || !ushort.TryParse(args[2],out var port) || port==0 || worker is { HasExited:false })
+            throw new InvalidOperationException();
+        if (worker!=null) {
+            var old=worker;
+            _=sync.ContinueWith(_=>old.Dispose(),TaskScheduler.Default);
+        }
+        var info = new ProcessStartInfo("/usr/bin/python3") {
+            UseShellExecute=false, WorkingDirectory=home, RedirectStandardInput=true,
+            RedirectStandardOutput=true, RedirectStandardError=true
+        };
+        foreach (var arg in new[]{"-I",Environment.GetEnvironmentVariable("HAJIMI_LAN_SCRIPT"),
+                                  "--worker",args[1],args[2]}) info.ArgumentList.Add(arg);
+        worker=Process.Start(info);
+        worker.StandardInput.Close();
+        sync=SyncPeers(worker,shutdown.Token);
+        return Identity(worker);
+    }
+    public async Task<LanCommandResult> RunCaptureAsync(string path,IReadOnlyList<string> args,
+                                                        TimeSpan timeout,CancellationToken ct) {
+        if (Path.GetFileName(path)!="easytier-cli.exe" || !args.Contains("-p") ||
+            !args.Any(a=>a.StartsWith("127.0.0.1:",StringComparison.Ordinal))) throw new NotSupportedException();
+        var info = new ProcessStartInfo(Path.Combine(compat,"easytier-cli")) {
+            UseShellExecute=false, RedirectStandardOutput=true, RedirectStandardError=true,
+            RedirectStandardInput=true
+        };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        using var process=Process.Start(info);
+        process.StandardInput.Close();
+        var stdout=process.StandardOutput.ReadToEndAsync();
+        var stderr=process.StandardError.ReadToEndAsync();
+        try {
+            await process.WaitForExitAsync(deadline.Token);
+            await stderr;
+            return new(process.ExitCode,await stdout,"",false);
+        } catch (OperationCanceledException) {
+            process.Kill();
+            ct.ThrowIfCancellationRequested();
+            return new(-1,"","",true);
+        }
+    }
+    public void Dispose() {
+        shutdown.Cancel();
+        if (worker is { HasExited:false }) {
+            File.WriteAllText(Path.Combine(home,"stop-deck"),"");
+            worker.WaitForExit(1500);
+        }
+        sync?.GetAwaiter().GetResult();
+        worker?.Dispose();
+        shutdown.Dispose();
+    }
+}
+
+sealed class DeckGameClient(DeckPlatform platform=null) : ILanGameClient {
+    public Task<LanGameState> ReadAsync(CancellationToken ct) =>
+        Task.FromResult(new LanGameState { GameRunning=platform?.Playing==true });
+    public Task<LanGameState> JoinAsync(LanGameState local, LanGameState remote, CancellationToken ct)
+        => throw new NotSupportedException();
+    public Task<LanGameState> OpenRoomAsync(LanGameState local, CancellationToken ct)
+        => throw new NotSupportedException();
+}
+
+// Keep the line protocol independent of SteamOS and the original service types.
+static class DeckRpc {
+    public static async Task RunAsync(TextReader reader, TextWriter writer, JsonSerializerOptions json,
+                                      Func<string,JsonObject,CancellationToken,Task<object>> execute) {
+        while (reader.ReadLine() is { } line) {
+            int id = 0;
+            string reply;
+            try {
+                var rpc = JsonNode.Parse(line)!.AsObject();
+                id = rpc["id"].GetValue<int>();
+                var command = rpc["command"].GetValue<string>();
+                var payload = rpc["payload"].AsObject();
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+                var data = await execute(command,payload,deadline.Token);
+                reply = JsonSerializer.Serialize(new { id, ok=true, data },json);
+            } catch (Exception ex) {
+                var code = ex is NotSupportedException ? "NOT_SUPPORTED_ON_DECK" : "COMMAND_FAILED";
+                reply = JsonSerializer.Serialize(new { id, ok=false, code },json);
+            }
+            writer.WriteLine(reply);
+            writer.Flush();
+        }
+    }
+}
