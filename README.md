@@ -32,6 +32,16 @@
 
 ---
 
+## 界面预览（1280×800 掌机视图）
+
+| 首页与 32px 暗黑金底栏 | MOD 列表与参数调节 |
+| :---: | :---: |
+| ![首页预览](./docs/screenshots/01-home.png) | ![MOD 页预览](./docs/screenshots/02-mods.png) |
+| **掌机屏幕虚拟键盘（支持 B 键取消回滚）** | **Steam Deck 快捷菜单（Menu 键呼出）** |
+| ![虚拟键盘预览](./docs/screenshots/03-vkbd.png) | ![快捷菜单预览](./docs/screenshots/04-quick-menu.png) |
+
+---
+
 ## 核心特性
 
 - **原版界面像素级承载**：在 Steam Deck 游戏模式（`1280×800`）下通过 Flatpak Google Chrome `--app` 全屏运行原版 `WebRoot`，零修改原版页面代码，完整保留首页、MOD、皮肤、联机、战绩、社区、公告、百科、赞助、日志、设置与更新等全部页面。
