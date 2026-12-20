@@ -137,10 +137,10 @@ def warmup(child, unit, group):
 
 
 def startup_cpus(args, group):
-    game_mode = (os.environ.get('XDG_CURRENT_DESKTOP') == 'gamescope'
-                 and os.environ.get('SteamGamepadUI') == '1')
+    # Default off under Proton 11 ntsync (1-core pinning causes ME3 init hangs);
+    # opt in explicitly via HAJIMI_SERIAL_START=1 if needed.
     if (group is None or not args or Path(args[-1]).name not in ('V22.me3', 'V24.me3')
-            or os.environ.get('HAJIMI_SERIAL_START', '1' if game_mode else '0') != '1'
+            or os.environ.get('HAJIMI_SERIAL_START', '0') != '1'
             or Path(__file__).with_name('startup-cpu.off').exists()
             or not (group/'cgroup.threads').is_file()):
         return None

@@ -176,7 +176,9 @@ def play(choice='V15', *, friends=False):
             f'source = {json.dumps(mod_win,ensure_ascii=False)}\nload_after = []\n',
             encoding='utf-8',
         )
-        env['ELDENNR_RUN_ROOT']='Z:'+str(run_root).replace('/','\\')
+        win_run_root='Z:'+str(run_root).replace('/','\\')
+        env['ELDENNR_RUN_ROOT']=win_run_root
+        env['ELDENNR_LAN_RUN_ROOT']=win_run_root
     if friends:
         import deck_friends
         deck_friends.check(choice)
