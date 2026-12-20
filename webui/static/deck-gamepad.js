@@ -167,10 +167,10 @@
       if (!inModal && !topBarFocused && el.closest(".topbar, .sidebar, nav, .side-nav, .top-nav")) {
         continue;
       }
-      // Layer 1 on network page: focus .room-card as a whole, skip inner join/avatar buttons until A is pressed
+      // Layer 1 on network/skins pages: focus .room-card / .skin-card as a whole, skip inner buttons until A is pressed
       if (!inModal && !topBarFocused && !activeRoomCard) {
-        var parentRoom = el.closest(".room-card");
-        if (parentRoom && parentRoom !== el) {
+        var parentCard = el.closest(".room-card, .skin-card");
+        if (parentCard && parentCard !== el) {
           continue;
         }
       }
@@ -639,17 +639,21 @@
   function handleConfirm() {
     var cur = ensureFocus(true);
     if (!cur) return;
-    // Enter .room-card inner scope (focus Join button first, then avatars/actions)
-    if (cur.classList && cur.classList.contains("room-card") && activeRoomCard !== cur) {
+    // Enter .room-card / .skin-card inner scope (focus Join or Download button first)
+    if (cur.classList && (cur.classList.contains("room-card") || cur.classList.contains("skin-card")) && activeRoomCard !== cur) {
+      var isSkinCard = cur.classList.contains("skin-card");
       clearActiveRoomCard();
       activeRoomCard = cur;
       cur.classList.add("deck-room-entered");
       var innerList = getFocusables();
-      var joinBtn = innerList.find(function (el) {
-        return el.tagName === "BUTTON" && /加入|进入|Join/i.test((el.textContent || "").trim());
+      var primaryRe = isSkinCard
+        ? /下载|重新下载|领取|获取|安装|启用|Download|Get|Install/i
+        : /加入|进入|Join/i;
+      var primaryBtn = innerList.find(function (el) {
+        return el.tagName === "BUTTON" && primaryRe.test((el.textContent || "").trim());
       });
-      if (joinBtn || innerList.length) {
-        focusElement(joinBtn || innerList[0], true);
+      if (primaryBtn || innerList.length) {
+        focusElement(primaryBtn || innerList[0], true);
         return;
       }
       clearActiveRoomCard();
@@ -699,7 +703,7 @@
       return;
     }
 
-    // Exit .room-card inner controls back to the room card itself
+    // Exit .room-card / .skin-card inner controls immediately back to the card itself
     if (activeRoomCard) {
       var card = activeRoomCard;
       clearActiveRoomCard();
@@ -707,7 +711,7 @@
         focusElement(card, true);
       } else {
         clearFocus();
-        scheduleAutoFocus(40);
+        ensureFocus(true);
       }
       return;
     }
@@ -864,6 +868,8 @@
       ? "左右调节"
       : currentFocus && currentFocus.classList && currentFocus.classList.contains("room-card")
       ? "操作此房间"
+      : currentFocus && currentFocus.classList && currentFocus.classList.contains("skin-card")
+      ? "进入皮肤"
       : "确认";
     var key = (vkbdOpen ? "vkbd" : "main") + ":" + confirmText;
     if (key === lastHintKey) return;

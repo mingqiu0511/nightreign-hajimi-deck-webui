@@ -1795,7 +1795,7 @@ for line in sys.stdin:
         with patch.object(self.server.bridge, "native", side_effect=AssertionError) as native:
             hd = self.rpc("skins.hdSize", {})
             self.assertEqual(hd["bytes"], 0)
-            self.assertFalse(self.rpc("skins.get", {"keys": ["demo"]})["installed"])
+            self.assertEqual(self.rpc("skins.get", {"packageId": "demo"})["state"], "idle")
             self.assertEqual(self.rpc("skins.redeem.start", {"code": "DEMO"})["state"], "idle")
             self.assertEqual(self.rpc("skins.redeem.status", {})["state"], "idle")
             self.assertEqual(self.rpc("skins.redeem.cancel", {})["state"], "idle")
@@ -1817,12 +1817,12 @@ for line in sys.stdin:
         # Running game must block online skin downloads
         bridge.phase = "running"
         with self.assertRaises(CommandError):
-            bridge.handle_command("skins.get", {"keys": ["k1"]})
+            bridge.handle_command("skins.get", {"packageId": "k1"})
         with self.assertRaises(CommandError):
             bridge.handle_command("skins.redeem.start", {"code": "ABC"})
         bridge.phase = "idle"
 
-        # Successful skins.get stages into slot and atomically switches active marker
+        # Successful skins.portable.get stages into slot and atomically switches active marker
         seen_slots = []
 
         def fake_online(cmd, payload, slot):
@@ -1831,9 +1831,9 @@ for line in sys.stdin:
             return {"ok": True, "installed": True, "skins": ["k1"]}
 
         with patch.object(bridge, "_online_skin_call", side_effect=fake_online):
-            res = bridge.handle_command("skins.get", {"keys": ["k1"]})
+            res = bridge.handle_command("skins.portable.get", {"model": 1001})
         self.assertTrue(res["installed"])
-        self.assertEqual(seen_slots[0][0], "skins.get")
+        self.assertEqual(seen_slots[0][0], "skins.portable.get")
         active_name = (base / "active").read_text().strip()
         self.assertTrue((base / active_name / "Skins/downloaded.bin").is_file())
 
@@ -1841,9 +1841,10 @@ for line in sys.stdin:
         def failing_online(cmd, payload, slot):
             raise CommandError("COMMAND_FAILED", "network down")
 
-        with patch.object(bridge, "_online_skin_call", side_effect=failing_online):
+        with patch.object(bridge, "_online_skin_call", side_effect=failing_online), \
+             patch.object(bridge_module.subprocess, "run", side_effect=lambda cmd, **kw: shutil.copytree(cmd[3], cmd[4])):
             with self.assertRaises(CommandError):
-                bridge.handle_command("skins.portable.get", {"model": 1001})
+                bridge.handle_command("skins.portable.get", {"model": 1002})
         self.assertEqual((base / "active").read_text().strip(), active_name)
 
         # Redeem cancel discards staged slot without switching active

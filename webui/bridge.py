@@ -274,7 +274,7 @@ def runtime_root():
 
 def prepare_home(home, release):
     data = home/"Data"
-    (data/"Runtime").mkdir(parents=True)
+    (data/"Runtime").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(release, data/"Runtime/release-version.json")
     return dict(PATH="/usr/bin:/bin", HOME=str(home), XDG_CONFIG_HOME=str(home/"config"),
                 HAJIMI_SESSION=str(home), LANG="C.UTF-8", DOTNET_CLI_TELEMETRY_OPTOUT="1")
@@ -1741,6 +1741,11 @@ class Bridge:
                                capture_output=True, check=True)
             else:
                 (slot/"Skins").mkdir()
+                base_skins = self.data/"Skins"
+                if base_skins.is_dir() and not base_skins.is_symlink():
+                    for meta in base_skins.glob("*.json"):
+                        if meta.is_file() and not meta.is_symlink():
+                            shutil.copyfile(meta, slot/"Skins"/meta.name)
         except Exception:
             stage.cleanup()
             raise
@@ -1784,7 +1789,7 @@ class Bridge:
         self.redeem_state = self._redeem_view(status)
         return self.redeem_state
 
-    def _redeem_start(self, p):
+    def _redeem_start(self, p, command="skins.redeem.start"):
         require(not self.preview and self.extra.is_file(), "预览模式不连接在线皮肤服务")
         require(self.phase == "idle" and not self.saves.running(), "请先退出游戏")
         with self.redeem_lock:
@@ -1798,7 +1803,7 @@ class Bridge:
 
             def run():
                 try:
-                    value = worker.call(self, "skins.redeem.start", p)
+                    value = worker.call(self, command, p)
                     with self.redeem_lock:
                         if self.redeem_worker is worker:
                             self.redeem_state = self._redeem_view(value)
@@ -1851,9 +1856,8 @@ class Bridge:
             return self.native(c, p)
         if c == "skins.get":
             if self.preview:
-                return dict(ok=False, installed=False, skins=[], message="preview mode")
-            require(self.phase == "idle", "请先退出游戏")
-            return self.skin_operation(c, p)
+                return self._redeem_idle("preview mode")
+            return self._redeem_start(p, command="skins.get")
         if c == "skins.launchCheck":
             if not self.preview:
                 slot = self.skins.active()
@@ -2425,6 +2429,11 @@ class Bridge:
                                capture_output=True, check=True)
             else:
                 (slot/"Skins").mkdir()
+                base_skins = self.data/"Skins"
+                if base_skins.is_dir() and not base_skins.is_symlink():
+                    for meta in base_skins.glob("*.json"):
+                        if meta.is_file() and not meta.is_symlink():
+                            shutil.copyfile(meta, slot/"Skins"/meta.name)
             result = self._online_skin_call(c, p, slot) if c in ONLINE_SKIN_WRITES else self.native(c, p, slot)
             if c.endswith("inspect"):
                 result["path"] = Path(p["path"]).name
