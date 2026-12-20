@@ -4,6 +4,7 @@ obj/
 __pycache__/
 *.pyc
 *.dll
+!compat/delays/*_delay.dll
 *.pdb
 *.exe
 *.so

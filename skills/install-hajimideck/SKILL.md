@@ -47,7 +47,7 @@ flatpak info com.google.Chrome >/dev/null 2>&1 && echo "CHROME_OK" || echo "CHRO
     - 夸克网盘：https://pan.quark.cn/s/b1a41865c60c
     - 百度网盘：https://pan.baidu.com/s/1WxP5mXMbZWCha5bA-xWEag （提取码：`83un`）
     - Google Drive：https://drive.google.com/drive/folders/1rLDajwGhypsO4Y_DCvpa3dmyRED7S95s
-  - 指导用户将原版 `Launcher/App` 目录拷贝到 Deck 的 `~/HajimiMod/Launcher/App`（或在安装时通过 `HAJIMI_LAUNCHER_ROOT` 指定路径）。
+  - 指导用户将原版 `Launcher/App` 整个目录（含 `WebRoot/`、`Data/`、`LauncherMaintenance/` 及两个 `NightreignModLauncher.*.dll`）拷贝到 Deck 的 `~/HajimiMod/Launcher/App`（或在安装时通过 `HAJIMI_LAUNCHER_ROOT` 指定路径）。
 - **如果缺少 Flatpak Chrome**：提示用户可运行 `flatpak install -y flathub com.google.Chrome` 安装。
 
 ### 第三步：下载并执行一键安装
@@ -64,11 +64,12 @@ curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
 ```
 
 - 若原版基米包放在自定义目录，在命令前追加 `HAJIMI_LAUNCHER_ROOT=/path/to/Launcher/App`。
-- 安装器会自动完成：
+- 安装器会自动完成（支持全新 Deck 冷装与原地升级）：
   1. `SHA256SUMS.txt` 完整性校验；
   2. 备份旧版到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`；
-  3. 自动复用原地升级时 `~/HajimiDeck/webui/app/` 中的新版原版 DLL 与已有的 `lsteamclient_shim.dll`；
-  4. 写入桌面快捷方式与可执行位，并在结束时运行只读体检。
+  3. 自动部署核心底座模块、4 个开源延迟 DLL 与 `Deck.dll` / `DeckSkin.dll` / `DeckWeb.dll`，复用原版 DLL 与已有的 `lsteamclient_shim.dll`；
+  4. 冷装自动复制原版 `Data/` 与 `LauncherMaintenance/update-feed.json`（提取 `feed-public.der`），缺失时自动从官方源安装 `.NET 8` 运行时与 `me3 v0.13.0`，并初始化 Proton 11 映射与 V15/V24 配置；
+  5. 写入桌面快捷方式与可执行位，并在结束时运行只读体检。
 - 安装完成后清理 `/tmp/HajimiDeck-WebUI-Release` 和 `/tmp/HajimiDeck-WebUI-Release.tar.gz`。
 
 ### 第四步：实机体检与验收

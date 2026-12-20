@@ -106,7 +106,7 @@ flowchart LR
 
 #### 第 1 步：准备前置环境
 1. 在 Steam Deck 上安装正版《艾尔登法环：黑夜君临》，并至少启动过一次以初始化 Proton 前缀。
-2. 从上方官方链接下载原版基米包，将原版 `Launcher/App` 目录（内含 `WebRoot/` 与 `NightreignModLauncher.Core.dll`、`NightreignModLauncher.Infrastructure.dll`）拷贝到 Deck 的：
+2. 从上方官方链接下载原版基米包，将原版 `Launcher/App` 整个目录（内含 `WebRoot/`、`Data/`、`LauncherMaintenance/` 与 `NightreignModLauncher.Core.dll`、`NightreignModLauncher.Infrastructure.dll`）拷贝到 Deck 的：
    ```text
    ~/HajimiMod/Launcher/App
    ```
@@ -130,11 +130,13 @@ curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
 
 > 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`。
 
-安装脚本会自动完成：
-1. 校验 `SHA256SUMS.txt` 文件完整性（如需跳过校验可加 `--skip-verify`）；
-2. 自动探测原版 `WebRoot` 与两个原版 DLL（支持原地升级自动复用旧 `webui/app/` 中的新版 DLL）；
-3. 升级前自动备份旧版到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`，同时保留已有的 `lsteamclient_shim.dll`；
-4. 写入桌面快捷方式与脚本可执行权限，并在末尾自动运行只读体检。
+安装脚本会自动完成（支持全新 Steam Deck 一键冷装与旧版原地升级）：
+1. 校验 `SHA256SUMS.txt` 文件完整性（跳过校验可加 `--skip-verify`，离线跳过运行时下载可加 `--skip-runtime`）；
+2. 自动探测原版 `WebRoot`、`Data/`、`LauncherMaintenance/update-feed.json` 与两个原版 DLL（冷装自动复制 `Data/` 并提取 `feed-public.der`，原地升级自动复用已有数据与新版 DLL）；
+3. 升级前自动备份旧版到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`，同时保留已有的 `lsteamclient_shim.dll`、存档与账号数据；
+4. 自动部署核心底座模块、4 个开源延迟加载插件（`wheel_delay.c` 编译产物）、`Deck.dll` / `DeckSkin.dll` / `DeckWeb.dll`，并在缺失时从官方源自动安装 `.NET 8` 运行时与 `me3 v0.13.0`；
+5. 自动初始化 Proton 11 映射与 V15 / V24 模组配置，写入桌面快捷方式与可执行权限，末尾运行只读体检。
+6. 安装完成后内置自动更新功能：启动时自动检查 GitHub 最新版本（遇到 `api.github.com` 限流时自动回退网页解析），也可随时按 **Menu/Start → 检查掌机启动器更新** 一键升级。
 
 #### 第 3 步：添加到 Steam 游戏模式
 1. 在桌面模式打开 Steam → 左下角「添加游戏」→「添加非 Steam 游戏」。

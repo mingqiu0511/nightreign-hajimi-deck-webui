@@ -2041,23 +2041,24 @@ for line in sys.stdin:
                        {"name": "SHA256SUMS.txt", "size": 80,
                         "browser_download_url": "https://github.com/example/releases/download/v1.0.1/SHA256SUMS.txt"},
                    ]}
-        with patch.object(bridge, "_self_update_open", return_value=Response(release)):
-            result = bridge.handle_command("deck.selfUpdate.check", {})
-        self.assertTrue(result["hasUpdate"])
-        self.assertEqual(result["latestVersion"], "1.0.1")
-        self.assertEqual(result["assetName"], "HajimiDeck-WebUI-Release.tar.gz")
+        with patch.object(bridge_module, "_update_version_text", return_value="1.0.0"):
+            with patch.object(bridge, "_self_update_open", return_value=Response(release)):
+                result = bridge.handle_command("deck.selfUpdate.check", {})
+            self.assertTrue(result["hasUpdate"])
+            self.assertEqual(result["latestVersion"], "1.0.1")
+            self.assertEqual(result["assetName"], "HajimiDeck-WebUI-Release.tar.gz")
 
-        release["tag_name"] = "v1.0.0"
-        release["name"] = "v1.0.0"
-        with patch.object(bridge, "_self_update_open", return_value=Response(release)):
-            result = bridge.handle_command("deck.selfUpdate.check", {})
-        self.assertFalse(result["hasUpdate"])
+            release["tag_name"] = "v1.0.0"
+            release["name"] = "v1.0.0"
+            with patch.object(bridge, "_self_update_open", return_value=Response(release)):
+                result = bridge.handle_command("deck.selfUpdate.check", {})
+            self.assertFalse(result["hasUpdate"])
 
-        with patch.object(bridge, "_self_update_open", side_effect=OSError("offline")):
-            result = bridge.handle_command("deck.selfUpdate.check", {})
-        self.assertFalse(result["hasUpdate"])
-        self.assertTrue(result["error"])
-        self.assertEqual(bridge.handle_command("deck.selfUpdate.status", {})["state"], "failed")
+            with patch.object(bridge, "_self_update_open", side_effect=OSError("offline")):
+                result = bridge.handle_command("deck.selfUpdate.check", {})
+            self.assertFalse(result["hasUpdate"])
+            self.assertTrue(result["error"])
+            self.assertEqual(bridge.handle_command("deck.selfUpdate.status", {})["state"], "failed")
 
     def test_self_update_apply_blocks_game_and_ssrf(self):
         from webui import bridge as bridge_module
@@ -2219,7 +2220,8 @@ for line in sys.stdin:
                 return BytesResponse(assets_html, url)
             raise AssertionError(f"unexpected url: {url}")
 
-        with patch.object(bridge, "_self_update_open", side_effect=fake_open):
+        with patch.object(bridge_module, "_update_version_text", return_value="1.0.0"), \
+             patch.object(bridge, "_self_update_open", side_effect=fake_open):
             checked = bridge.handle_command("deck.selfUpdate.check", {})
         self.assertEqual(checked["error"], "")
         self.assertTrue(checked["hasUpdate"])
