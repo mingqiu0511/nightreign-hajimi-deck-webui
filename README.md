@@ -10,7 +10,7 @@
 [![RPC Coverage](https://img.shields.io/badge/RPC%20Matrix-176%20Full%20%2B%2013%20Safe-d9b574)](./webui/COMPAT-MATRIX.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-*不改动原版前端代码 · 纯掌机全手柄体验 · 零闭源资产分发 · 一键安装/体检/回滚*
+*不改动原版前端代码 · 纯掌机全手柄体验 · 零闭源资产分发 · 一键安装 / 体检 / 回滚*
 
 </div>
 
@@ -35,7 +35,7 @@
 ## 核心特性
 
 - **原版界面像素级承载**：在 Steam Deck 游戏模式（`1280×800`）下通过 Flatpak Google Chrome `--app` 全屏运行原版 `WebRoot`，零修改原版页面代码，完整保留首页、MOD、皮肤、联机、战绩、社区、公告、百科、赞助、日志、设置与更新等全部页面。
-- **纯掌机手柄交互引擎**：内置 `evdev → SSE` 单源手柄通道与 2D 空间导航，支持联机房与聊天栏分栏隔离、两级房间卡聚焦、顶栏一键直达、掌机快捷菜单与自带取消回滚的屏幕虚拟键盘，底部 `32px` 暗黑羊皮金提示栏严格避让主界面与聊天输入框。
+- **纯掌机手柄交互引擎**：内置 `evdev -> SSE` 单源手柄通道与 2D 空间导航，支持联机房与聊天栏上下分栏隔离、两级房间卡聚焦、顶栏一键直达、掌机快捷菜单与自带取消回滚的屏幕虚拟键盘，底部 `32px` 暗黑羊皮金提示栏严格避让主界面与聊天输入框。
 - **常驻 `.NET 8` 隔离桥接**：直接复用玩家本地的原版 `NightreignModLauncher.Core` / `Infrastructure` 程序集，支持账号登录、战绩查看与同步、云存档核对、MOD 配置安全读写（强制守护 `sixp218` 存档后缀）、皮肤衣柜、Steam 好友房与 EasyTier LAN 兼容层；通过 `bwrap` 只读挂载隔离游戏与皮肤目录。
 - **安全与工程化交付**：本地服务严格绑定 `127.0.0.1`、代理禁用重定向防 SSRF、内置 58 项后端单元测试、300 条 RPC 兼容矩阵与一键体检工具 `doctor.py`，升级自动备份并生成 `restore.sh` 一键回滚。
 
@@ -45,27 +45,27 @@
 
 ```mermaid
 flowchart LR
-    subgraph Deck["Steam Deck 游戏模式 (1280x800)"]
-        Chrome["Flatpak Chrome --app<br/>承载原版 WebRoot"]
-        Inject["4 个轻量注入件<br/>deck-bridge.js / deck-gamepad.js<br/>deck-keyboard.js / deck-override.css"]
-        Pad["Steam Deck 手柄<br/>Linux evdev"]
+    subgraph Deck["Steam Deck 游戏模式 1280x800"]
+        Chrome["Flatpak Chrome 全屏承载原版 WebRoot"]
+        Inject["4 个轻量注入件: bridge / gamepad / keyboard / css"]
+        Pad["Steam Deck 手柄 Linux evdev"]
     end
 
-    subgraph Host["本地回环宿主 (127.0.0.1:18765)"]
-        Server["webui/server.py<br/>HTTP 静态托管 / RPC / SSE / 安全代理"]
-        Bridge["webui/bridge.py<br/>缓存 / 权限校验 / MOD 与存储操作"]
-        Lan["webui/lan_compat.py<br/>ESR 房间码 / EasyTier / bwrap 隔离"]
+    subgraph Host["本地回环宿主 127.0.0.1:18765"]
+        Server["webui/server.py 静态托管 / RPC / SSE / 安全代理"]
+        Bridge["webui/bridge.py 缓存 / 权限校验 / MOD 与存储"]
+        Lan["webui/lan_compat.py ESR 房间码 / EasyTier / bwrap"]
     end
 
-    subgraph Worker["隔离运行时 (/run/user/&lt;uid&gt;)"]
-        DotNet["常驻 .NET 8 DeckWeb Worker<br/>调用本地原版 Core / Infrastructure DLL"]
-        Bwrap["bwrap 只读挂载<br/>游戏进程 / 皮肤衣柜 / sixp218 存档"]
+    subgraph Worker["隔离运行时 /run/user/uid"]
+        DotNet["常驻 .NET 8 DeckWeb Worker 调用本地原版 DLL"]
+        Bwrap["bwrap 只读挂载 游戏进程 / 皮肤 / sixp218 存档"]
     end
 
-    Pad -- "evdev 事件" --> Server
-    Server -- "SSE 推送 + RPC 响应" --> Inject
+    Pad --> Server
+    Server --> Inject
     Inject <--> Chrome
-    Chrome -- "POST /__deck__/rpc" --> Server
+    Chrome --> Server
     Server --> Bridge
     Bridge <--> DotNet
     Bridge --> Lan
@@ -74,45 +74,75 @@ flowchart LR
 
 ---
 
-## 一键部署指南（Steam Deck）
+## 完整安装与部署教程
 
-### 方式一：让 AI Agent 帮你全自动安装（最省心）
+### 方式一：让 AI Agent 帮你全自动安装（最省心，推荐小白）
 
-如果你觉得敲命令行太麻烦，本仓库内置了标准 **Agent Skill**（[`skills/install-hajimideck/SKILL.md`](./skills/install-hajimideck/SKILL.md)），兼容 **Antigravity / Claude Code / Codex / Cursor / Gemini CLI**：
+如果你不想自己敲命令，本仓库内置了标准 **Agent Skill**：[`skills/install-hajimideck/SKILL.md`](./skills/install-hajimideck/SKILL.md)，兼容 **Antigravity、Claude Code、Codex、Cursor、Gemini CLI**。
 
-- **最简单用法**：直接打开你的 AI Agent，把下面这句话发给它即可（支持在 Deck 本机运行，也支持在 Windows/Mac 电脑上通过 SSH 远程帮 Deck 安装）：
+- **零配置一句话安装**：打开你的 AI Agent（在 Deck 本机跑，或在 Windows / Mac 电脑上通过 SSH 远程连 Deck 都可以），直接把下面这句话发给它：
   > 帮我按照 https://github.com/mingqiu0511/hajimi-deck-webui/blob/main/skills/install-hajimideck/SKILL.md 把 HajimiDeck WebUI 安装到我的 Steam Deck 上并做完体检。
-- **安装为本地 Skill**：将 `skills/install-hajimideck/` 复制到你所用 Agent 的 skills 目录（如 `~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.codex/skills/`），之后直接说「帮我安装/升级 Steam Deck 基米包」即可自动触发。
+- **安装为本地常驻 Skill**：把仓库里的 `skills/install-hajimideck/` 目录复制到你所用 Agent 的技能目录：
+  - Antigravity：`~/.gemini/config/skills/install-hajimideck/`
+  - Claude Code：`~/.claude/skills/install-hajimideck/`
+  - Codex：`~/.codex/skills/install-hajimideck/`
+  - Cursor：`~/.cursor/skills/install-hajimideck/`
+  
+  复制后以后直接对 Agent 说「帮我安装 / 升级 / 排查 Steam Deck 基米包」就会自动触发全流程（检查进程 → 核对原版文件 → 拉取最新 Release 校验安装并备份 → 跑 `doctor.py` 体检 → 排错指导）。
 
-### 方式二：手动一条命令安装
+---
 
-#### 前置条件
-1. Steam Deck 已安装正版《艾尔登法环：黑夜君临》并初始化过 Proton 前缀。
-2. 已从上方官方链接下载原版基米包，并将原版 `Launcher/App` 目录（含 `WebRoot/` 与 `NightreignModLauncher.*.dll`）放到 Deck 的 `~/HajimiMod/Launcher/App`（或已有 `~/HajimiDeck/WebRoot`）。
-3. SteamOS 系统已安装 Flatpak Google Chrome（`com.google.Chrome`）、Python 3.10+、.NET 8 运行时与 `bwrap`；如需 EasyTier 局域网联机，将对应架构的 `easytier-core` 与 `easytier-cli` 放入 `~/HajimiDeck/compat/`。
+### 方式二：手动一步步安装（Steam Deck 桌面模式）
 
-### 一条命令安装（推荐）
+#### 第 1 步：准备前置环境
+1. 在 Steam Deck 上安装正版《艾尔登法环：黑夜君临》，并至少启动过一次以初始化 Proton 前缀。
+2. 从上方官方链接下载原版基米包，将原版 `Launcher/App` 目录（内含 `WebRoot/` 与 `NightreignModLauncher.Core.dll`、`NightreignModLauncher.Infrastructure.dll`）拷贝到 Deck 的：
+   ```text
+   ~/HajimiMod/Launcher/App
+   ```
+   > 如果你的 Deck 之前已经部署过旧版 `~/HajimiDeck`（已有 `~/HajimiDeck/WebRoot` 和 `~/HajimiDeck/webui/app/` 下的原版 DLL），安装脚本会自动识别并原地升级，无需重新拷贝。
+3. 确认已安装 Flatpak 版 Google Chrome（若未安装，在 Konsole 执行）：
+   ```bash
+   flatpak install -y flathub com.google.Chrome
+   ```
 
-从本仓库 [Releases](https://github.com/mingqiu0511/hajimi-deck-webui/releases) 下载最新的 `HajimiDeck-WebUI-Release.tar.gz`，在 Steam Deck 桌面模式的 Konsole 执行：
+#### 第 2 步：一条命令下载并安装
+在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行：
 
 ```bash
-tar -xzf HajimiDeck-WebUI-Release.tar.gz && cd HajimiDeck-WebUI-Release && ./install-steamdeck.sh
+curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
+  https://github.com/mingqiu0511/hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
+  && rm -rf /tmp/HajimiDeck-WebUI-Release \
+  && tar -xzf /tmp/HajimiDeck-WebUI-Release.tar.gz -C /tmp \
+  && cd /tmp/HajimiDeck-WebUI-Release \
+  && ./install-steamdeck.sh
 ```
 
-> 或直接在线拉取最新 Release 一键安装：
-> ```bash
-> curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz https://github.com/mingqiu0511/hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
->   && tar -xzf /tmp/HajimiDeck-WebUI-Release.tar.gz -C /tmp \
->   && cd /tmp/HajimiDeck-WebUI-Release && ./install-steamdeck.sh
-> ```
+> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`。
 
 安装脚本会自动完成：
-1. 校验 `SHA256SUMS.txt` 文件完整性（跳过校验可加 `--skip-verify`）；
-2. 自动探测原版 `WebRoot` 与原版 DLL（支持原地升级自动复用已有 `webui/app/` 中的新版 DLL）；
-3. 升级前完整备份旧版本到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`，同时保留已有的 `lsteamclient_shim.dll`；
-4. 写入桌面快捷方式与可执行位，并在末尾自动运行 `python3 ~/HajimiDeck/webui/doctor.py` 输出体检结果。
+1. 校验 `SHA256SUMS.txt` 文件完整性（如需跳过校验可加 `--skip-verify`）；
+2. 自动探测原版 `WebRoot` 与两个原版 DLL（支持原地升级自动复用旧 `webui/app/` 中的新版 DLL）；
+3. 升级前自动备份旧版到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`，同时保留已有的 `lsteamclient_shim.dll`；
+4. 写入桌面快捷方式与脚本可执行权限，并在末尾自动运行只读体检。
 
-### 常用环境变量与运维命令
+#### 第 3 步：添加到 Steam 游戏模式
+1. 在桌面模式打开 Steam → 左下角「添加游戏」→「添加非 Steam 游戏」。
+2. 浏览选择 `/home/deck/HajimiDeck/HajimiSteam.sh`（或从应用列表勾选 **HajimiDeck WebUI**）。
+3. 切回游戏模式即可直接启动，享受 `1280×800` 全手柄原版界面。
+
+#### 第 4 步（可选）：配置 EasyTier 局域网联机
+如果你只需要单人游玩或 **Steam 好友房联机**，可跳过本步。如需使用基米包专属 EasyTier 局域网联机：
+1. 将匹配 `x86_64` Linux 的 `easytier-core` 和 `easytier-cli` 放入 `~/HajimiDeck/compat/`，并确保 `ESL/` 与 `Network/` 依赖齐全；
+2. 授予可执行与 TUN 权限：
+   ```bash
+   chmod +x ~/HajimiDeck/compat/easytier-core ~/HajimiDeck/compat/easytier-cli
+   sudo setcap cap_net_admin+ep ~/HajimiDeck/compat/easytier-core
+   ```
+
+---
+
+## 常用运维、体检与回滚命令
 
 ```bash
 # 自定义原版基米包路径或安装目录
@@ -121,7 +151,7 @@ HAJIMI_LAUNCHER_ROOT=/path/to/Launcher/App HAJIMI_DECK_DIR=~/HajimiDeck ./instal
 # 一键环境体检 + 本地 RPC 延迟探针
 python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 
-# 一键回滚到升级前的版本
+# 一键回滚到升级前的版本（路径在安装日志中会提示）
 ~/HajimiDeck.backup-<时间戳>/restore.sh
 
 # 临时回退到旧版 GTK3 界面（若目录中保留了 deck.py）
@@ -147,6 +177,17 @@ python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 
 ---
 
+## 常见问题排查（FAQ）
+
+| 现象 | 原因与解决方法 |
+| --- | --- |
+| **游戏模式打开后手柄没反应** | 确认使用的是本仓库最新版 `HajimiSteam.sh`（末尾必须带 `--gamepad` 且保留 `LD_PRELOAD` / `SYSTEM_LD_LIBRARY_PATH` 清理），退出启动器重开即可。 |
+| **MOD 页内容 MOD 显示英文 ID** | 检查 Deck 上是否存在 `~/HajimiDeck/Data/Mods/library-v1.json`。若缺失，从原版基米包的 `Data/Mods/library-v1.json` 复制一份过去，按 **Menu → 刷新启动器界面** 即可显示中文名。 |
+| **联机页怎么进右侧聊天栏 / 怎么点头像** | 在房间列表右列按 **方向键右** 即可切入聊天栏，按 **方向键左** 切回房间；点房间内玩家头像需先选中房间卡片按 **A** 进入内部再选头像；顶栏账号头像可按 **View** 键、页面顶部按 **上**、或按 **Menu → 账号 / 个人中心**。 |
+| **想卸载或回滚旧版** | 运行升级时自动生成的 `~/HajimiDeck.backup-<时间戳>/restore.sh` 即可无损恢复。 |
+
+---
+
 ## 300 条 RPC 兼容度与技术文档
 
 本适配层基于原版 `launcher.js` 枚举的全部 **300 条** RPC 命令逐条审计：
@@ -159,6 +200,7 @@ python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 | **合计** | **300** | 详见 [webui/COMPAT-MATRIX.md](./webui/COMPAT-MATRIX.md) |
 
 更多文档：
+- [AI Agent 自动安装技能 (SKILL.md)](./skills/install-hajimideck/SKILL.md)
 - [前后端通信契约 (CONTRACT.md)](./webui/CONTRACT.md)
 - [作者评审与技术交接文档 (AUTHOR-HANDOFF.md)](./webui/AUTHOR-HANDOFF.md)
 - [300 条 RPC 兼容矩阵 (COMPAT-MATRIX.md)](./webui/COMPAT-MATRIX.md)
