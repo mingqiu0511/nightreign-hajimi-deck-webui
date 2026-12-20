@@ -4,10 +4,19 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseAppHost>false</UseAppHost>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
     <NuGetAudit>false</NuGetAudit>
+    <Launcher Condition="'$(Launcher)'==''">$(MSBuildProjectDirectory)\..\webui\app</Launcher>
+    <Launcher Condition="!Exists('$(Launcher)\NightreignModLauncher.Core.dll')">D:\HajimiMod\Launcher\App</Launcher>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="NightreignModLauncher.Core" HintPath="../bin/Release/net8.0/NightreignModLauncher.Core.dll" />
-    <Reference Include="NightreignModLauncher.Infrastructure" HintPath="../bin/Release/net8.0/NightreignModLauncher.Infrastructure.dll" />
+    <Reference Include="NightreignModLauncher.Core">
+      <HintPath>$(Launcher)\NightreignModLauncher.Core.dll</HintPath>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
+    <Reference Include="NightreignModLauncher.Infrastructure">
+      <HintPath>$(Launcher)\NightreignModLauncher.Infrastructure.dll</HintPath>
+      <SpecificVersion>false</SpecificVersion>
+    </Reference>
   </ItemGroup>
 </Project>

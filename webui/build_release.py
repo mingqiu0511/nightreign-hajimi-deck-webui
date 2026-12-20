@@ -478,7 +478,7 @@ def _run_dotnet_build(root: Path) -> None:
     for csproj in ("Deck.csproj", "SkinTool/DeckSkin.csproj", "webui/DeckWeb.csproj"):
         path = root / csproj
         if path.is_file():
-            subprocess.run([dotnet, "build", str(path), "-c", "Release", "--nologo"],
+            subprocess.run([dotnet, "build", str(path), "-c", "Release", "--no-incremental", "--nologo"],
                            cwd=root, check=True)
 
 
