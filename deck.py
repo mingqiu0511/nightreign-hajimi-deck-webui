@@ -166,6 +166,17 @@ def play(choice='V15', *, friends=False):
         cmd = full_profile.wrap(cmd, native_pad=choice=='V24')
     import deck_update, lowvram, deck_skins
     env=dict(os.environ,ELDENNR_UI_LANGUAGE='zh')
+    run_root=ROOT/'run-profile'
+    if not run_root.is_symlink():
+        run_root.mkdir(mode=0o700,exist_ok=True)
+        mod_win='Z:'+str((ROOT/deck_update.PACKAGE/'mod').resolve()).replace('\\','/')+'/'
+        (run_root/'source-profile.me3').write_text(
+            'profileVersion = "v1"\n\n[[supports]]\ngame = "nightreign"\n\n'
+            '[[packages]]\nid = "d1874da9dbf5d910c45c906665239c00:content"\n'
+            f'source = {json.dumps(mod_win,ensure_ascii=False)}\nload_after = []\n',
+            encoding='utf-8',
+        )
+        env['ELDENNR_RUN_ROOT']='Z:'+str(run_root).replace('/','\\')
     if friends:
         import deck_friends
         deck_friends.check(choice)

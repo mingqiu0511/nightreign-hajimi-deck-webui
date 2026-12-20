@@ -2281,6 +2281,19 @@ for line in sys.stdin:
         with self.assertRaisesRegex(CommandError, "unsafe"):
             bridge._verify_self_update_checksums(bad_sums, archive_source, package)
 
+    def test_launch_cancel_during_waiting_game(self):
+        bridge = self.deck_bridge()
+        fake_proc = Mock(poll=Mock(return_value=None), terminate=Mock())
+        bridge.phase = "waiting-game"
+        bridge.message = "等待游戏窗口"
+        bridge.proc = fake_proc
+        st = bridge.handle_command("launch.status", {})
+        self.assertTrue(st["canCancel"])
+        res = bridge.handle_command("launch.cancelPreparation", {})
+        self.assertTrue(res["cancelled"])
+        self.assertTrue(bridge.cancel.is_set())
+        self.assertTrue(fake_proc.terminate.called)
+
 
 if __name__ == "__main__":
     unittest.main()

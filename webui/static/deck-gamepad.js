@@ -538,6 +538,7 @@
         '    <button type="button" class="deck-qm-btn" data-qm="friends">打开好友 / 私信</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="inbox">打开站内信</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="selfupdate">检查掌机启动器更新</button>' +
+        '    <button type="button" class="deck-qm-btn danger" data-qm="abortlaunch">终止当前游戏启动</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="reload">刷新启动器界面</button>' +
         '    <button type="button" class="deck-qm-btn danger" data-qm="exit">退出基米包启动器</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="close">取消</button>' +
@@ -570,6 +571,12 @@
           if (m) m.click();
         } else if (act === "selfupdate") {
           checkSelfUpdate(true);
+        } else if (act === "abortlaunch") {
+          deckRpc("launch.cancelPreparation", {}).then(function (r) {
+            if (!r || !r.ok || !r.data || !r.data.cancelled) {
+              return deckRpc("launch.endGame", {});
+            }
+          }).catch(function () {});
         } else if (act === "reload") {
           window.location.reload();
         } else if (act === "exit") {

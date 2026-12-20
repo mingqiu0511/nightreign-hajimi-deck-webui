@@ -156,7 +156,7 @@ def main():
                 return 0
             if pad:
                 reader = threading.Thread(target=gamepad, args=(
-                    stop, server.events.publish, lambda: server.bridge.phase == "idle"), daemon=True)
+                    stop, server.events.publish, lambda: server.bridge.phase != "running"), daemon=True)
                 reader.start()
             process = subprocess.Popen(chrome_args(server.url))
             while process.poll() is None and not stop.wait(0.25):

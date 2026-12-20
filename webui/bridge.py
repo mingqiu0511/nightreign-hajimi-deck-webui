@@ -946,6 +946,10 @@ class Bridge:
                     if self.phase == "preparing":
                         self.cancel.set()
                         return dict(message="已请求取消", cancelled=True)
+                    if self.phase == "waiting-game":
+                        self.cancel.set()
+                        self._stop_launch_processes()
+                        return dict(message="已请求终止本次启动", cancelled=True)
                 return dict(message="没有正在准备的启动", cancelled=False)
             if command == "launch.status":
                 return self.status()
@@ -1530,7 +1534,35 @@ class Bridge:
         with self.gate:
             return dict(busy=self.phase != "idle", phase=self.phase, message=self.message,
                         elapsedSeconds=int(time.monotonic()-self.start_time) if self.phase != "idle" else 0,
-                        canCancel=self.phase == "preparing")
+                        canCancel=self.phase in ("preparing", "waiting-game"))
+
+    def _stop_launch_processes(self):
+        proc = self.proc
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        if not self.preview and sys.platform == "linux":
+            try:
+                scopes = subprocess.check_output(
+                    ["systemctl", "--user", "list-units", "--type=scope", "--state=running",
+                     "--no-legend", "--plain", "hajimi-perf-*.scope"],
+                    text=True, timeout=2, stderr=subprocess.DEVNULL,
+                ).splitlines()
+                for line in scopes:
+                    unit = line.split()[0] if line.split() else ""
+                    if unit.startswith("hajimi-perf-") and unit.endswith(".scope"):
+                        subprocess.run(["systemctl", "--user", "stop", unit],
+                                       timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            for pattern in ("me3/bin/me3", "me3-launcher.exe", "ELDEN RING NIGHTREIGN/Game/nightreign.exe"):
+                try:
+                    subprocess.run(["pkill", "-TERM", "-f", pattern],
+                                   timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (OSError, subprocess.SubprocessError):
+                    pass
 
     def launch(self, c, p):
         if c == "launch.preflight":
@@ -1556,7 +1588,7 @@ class Bridge:
                 return dict(message=self.message)
             elif self.proc and self.proc.poll() is None:
                 self.cancel.set()
-                self.proc.terminate()
+                self._stop_launch_processes()
                 return dict(message="已请求结束本次启动，请确认游戏已退出")
             elif not self.preview and self.saves.running():
                 unsupported("请在游戏内退出，无法确认外部进程归属")
