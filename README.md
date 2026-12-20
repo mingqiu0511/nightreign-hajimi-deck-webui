@@ -1,6 +1,6 @@
 <div align="center">
 
-# HajimiDeck WebUI
+# 黑夜君临 · HajimiDeck WebUI
 
 **《艾尔登法环：黑夜君临》基米包（v2.8.1 / 启动器 1.2.9）的 Steam Deck / SteamOS 原版界面掌机适配层**
 
@@ -91,7 +91,7 @@ flowchart LR
 如果你不想自己敲命令，本仓库内置了标准 **Agent Skill**：[`skills/install-hajimideck/SKILL.md`](./skills/install-hajimideck/SKILL.md)，兼容 **Antigravity、Claude Code、Codex、Cursor、Gemini CLI**。
 
 - **零配置一句话安装**：打开你的 AI Agent（在 Deck 本机跑，或在 Windows / Mac 电脑上通过 SSH 远程连 Deck 都可以），直接把下面这句话发给它：
-  > 帮我按照 https://github.com/mingqiu0511/hajimi-deck-webui/blob/main/skills/install-hajimideck/SKILL.md 把 HajimiDeck WebUI 安装到我的 Steam Deck 上并做完体检。
+  > 帮我按照 https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/blob/main/skills/install-hajimideck/SKILL.md 把 HajimiDeck WebUI 安装到我的 Steam Deck 上并做完体检。
 - **安装为本地常驻 Skill**：把仓库里的 `skills/install-hajimideck/` 目录复制到你所用 Agent 的技能目录：
   - Antigravity：`~/.gemini/config/skills/install-hajimideck/`
   - Claude Code：`~/.claude/skills/install-hajimideck/`
@@ -121,14 +121,14 @@ flowchart LR
 
 ```bash
 curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
-  https://github.com/mingqiu0511/hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
+  https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
   && rm -rf /tmp/HajimiDeck-WebUI-Release \
   && tar -xzf /tmp/HajimiDeck-WebUI-Release.tar.gz -C /tmp \
   && cd /tmp/HajimiDeck-WebUI-Release \
   && ./install-steamdeck.sh
 ```
 
-> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`。
+> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`。
 
 安装脚本会自动完成：
 1. 校验 `SHA256SUMS.txt` 文件完整性（如需跳过校验可加 `--skip-verify`）；

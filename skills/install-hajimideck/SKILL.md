@@ -5,7 +5,7 @@ description: Automated installer, upgrader, and troubleshooter for HajimiDeck We
 
 # HajimiDeck WebUI 一键安装与排错技能
 
-本技能用于指导 AI Agent 帮玩家在 **Steam Deck（SteamOS）** 上自动部署、升级、体检和排错 [HajimiDeck WebUI](https://github.com/mingqiu0511/hajimi-deck-webui)（《艾尔登法环：黑夜君临》基米包原版界面掌机适配层）。
+本技能用于指导 AI Agent 帮玩家在 **Steam Deck（SteamOS）** 上自动部署、升级、体检和排错 [HajimiDeck WebUI](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui)（《艾尔登法环：黑夜君临》基米包原版界面掌机适配层）。
 
 ## 安全与权限红线（必须遵守）
 
@@ -56,7 +56,7 @@ flatpak info com.google.Chrome >/dev/null 2>&1 && echo "CHROME_OK" || echo "CHRO
 
 ```bash
 curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
-  https://github.com/mingqiu0511/hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
+  https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
   && rm -rf /tmp/HajimiDeck-WebUI-Release \
   && tar -xzf /tmp/HajimiDeck-WebUI-Release.tar.gz -C /tmp \
   && cd /tmp/HajimiDeck-WebUI-Release \
