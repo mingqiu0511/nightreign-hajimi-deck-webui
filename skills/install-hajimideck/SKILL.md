@@ -90,6 +90,7 @@ python3 ~/HajimiDeck/webui/doctor.py --json --probe-rpc
 
 | 现象 | 排查与处理方式 |
 | --- | --- |
+| **点「开始游戏」后黑屏或加载较慢** | 正常现象：只要 1 分钟内正常切换到游戏黑屏窗口就是正常的，保持亮屏等待 1–2 分钟即可完成启动；若超过 2 分钟仍未切窗，按 Menu/Start →「终止当前游戏启动」后重试。 |
 | **游戏模式打开后手柄没反应** | 检查 `~/HajimiDeck/HajimiSteam.sh` 最后一行是否带 `--gamepad` 且保留了 `LD_PRELOAD` / `SYSTEM_LD_LIBRARY_PATH` 清理；退出启动器重开。 |
 | **MOD 页内容 MOD 显示英文 ID** | 检查 `~/HajimiDeck/Data/Mods/library-v1.json` 是否存在；若缺失，从原版基米包 `Data/Mods/library-v1.json` 复制一份过去并刷新界面。 |
 | **想回滚到升级前版本** | 运行安装时提示的备份脚本：`~/HajimiDeck.backup-<时间戳>/restore.sh`。 |
