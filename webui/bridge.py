@@ -628,7 +628,7 @@ class Bridge:
                                       expertArgumentTemplate="", canDetachBundles=False,
                                       nativePlugins=[], contentMods=[]))
             items = []
-            for code in ("V24", "V22", "V15"):
+            for code in ("V24",):
                 row = copy.deepcopy(src)
                 row.update(id=code, name=f"{src['name']} · {code}")
                 if not self.preview:
@@ -639,10 +639,6 @@ class Bridge:
                     for entry in row["nativePlugins"]:
                         entry["enabled"] = Path(entry["managedRelativePath"].replace("\\", "/")).name in names
                         entry["locked"] = True
-                elif code == "V22":
-                    for entry in row["nativePlugins"]:
-                        if entry["managedRelativePath"].endswith(("custom_drop_fxrs.dll", "unlock_wwise_states_nr.dll")):
-                            entry["enabled"] = False
                 items.append(row)
             self.profile_cache = items
         active = next(p for p in self.profile_cache if p["id"] == self.choice)
@@ -888,7 +884,7 @@ class Bridge:
                 subprocess.Popen(["xdg-open", link.geturl()])
             return dict(opened=not self.preview)
         if c == "profiles.switch":
-            require(self.phase == "idle" and p["profileId"] in ("V15", "V22", "V24"))
+            require(self.phase == "idle" and p["profileId"] == "V24")
             self.choice = p["profileId"]
             return self.profiles()
         if c == "profiles.cleanup":
@@ -897,7 +893,7 @@ class Bridge:
             return self.settings(c, p)
         if c == "profiles.updateEntry":
             if not self.preview:
-                unsupported("掌机仅允许切换已校验的 V15、V22 和 V24 方案")
+                unsupported("\u638c\u673a\u4ec5\u5141\u8bb8\u4f7f\u7528\u5df2\u6821\u9a8c\u7684 V24 \u65b9\u6848")
             profile = self.profiles()["activeProfile"]
             for entry in profile["nativePlugins"] + profile["contentMods"]:
                 if entry["id"] == p["entryId"]:
@@ -1649,7 +1645,7 @@ class Bridge:
         if c in SKIN_QUERIES:
             return self.skin_query(c, p)
         if c == "skins.launchCheck":
-            if not self.preview and self.choice != "V15":
+            if not self.preview:
                 slot = self.skins.active()
                 if slot:
                     self.skins.layers_for(slot)

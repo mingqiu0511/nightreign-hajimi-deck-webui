@@ -510,8 +510,12 @@ sealed class Offline : HttpMessageHandler {
         self.assertTrue(snap["runtime"]["canLaunch"])
         self.assertIsInstance(snap["mods"]["mods"], list)
         self.assertIsInstance(snap["profiles"]["activeProfile"]["nativePlugins"], list)
-        self.assertEqual(self.rpc("profiles.switch", {"profileId":"V15"})["activeProfile"]["id"], "V15")
-        self.assertIn("V15", self.rpc("launch.preview")["commandPreview"])
+        self.assertEqual([profile["id"] for profile in snap["profiles"]["profiles"]], ["V24"])
+        self.assertEqual(snap["profiles"]["activeProfile"]["id"], "V24")
+        self.assertEqual(self.rpc("profiles.switch", {"profileId":"V24"})["activeProfile"]["id"], "V24")
+        for profile_id in ("V15", "V22"):
+            self.rpc("profiles.switch", {"profileId": profile_id}, error="INVALID_ARGUMENT")
+        self.assertIn("V24", self.rpc("launch.preview")["commandPreview"])
 
     def test_core_pages(self):
         for command, fields in {
