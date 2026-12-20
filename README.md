@@ -76,7 +76,17 @@ flowchart LR
 
 ## 一键部署指南（Steam Deck）
 
-### 前置条件
+### 方式一：让 AI Agent 帮你全自动安装（最省心）
+
+如果你觉得敲命令行太麻烦，本仓库内置了标准 **Agent Skill**（[`skills/install-hajimideck/SKILL.md`](./skills/install-hajimideck/SKILL.md)），兼容 **Antigravity / Claude Code / Codex / Cursor / Gemini CLI**：
+
+- **最简单用法**：直接打开你的 AI Agent，把下面这句话发给它即可（支持在 Deck 本机运行，也支持在 Windows/Mac 电脑上通过 SSH 远程帮 Deck 安装）：
+  > 帮我按照 https://github.com/mingqiu0511/hajimi-deck-webui/blob/main/skills/install-hajimideck/SKILL.md 把 HajimiDeck WebUI 安装到我的 Steam Deck 上并做完体检。
+- **安装为本地 Skill**：将 `skills/install-hajimideck/` 复制到你所用 Agent 的 skills 目录（如 `~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.codex/skills/`），之后直接说「帮我安装/升级 Steam Deck 基米包」即可自动触发。
+
+### 方式二：手动一条命令安装
+
+#### 前置条件
 1. Steam Deck 已安装正版《艾尔登法环：黑夜君临》并初始化过 Proton 前缀。
 2. 已从上方官方链接下载原版基米包，并将原版 `Launcher/App` 目录（含 `WebRoot/` 与 `NightreignModLauncher.*.dll`）放到 Deck 的 `~/HajimiMod/Launcher/App`（或已有 `~/HajimiDeck/WebRoot`）。
 3. SteamOS 系统已安装 Flatpak Google Chrome（`com.google.Chrome`）、Python 3.10+、.NET 8 运行时与 `bwrap`；如需 EasyTier 局域网联机，将对应架构的 `easytier-core` 与 `easytier-cli` 放入 `~/HajimiDeck/compat/`。
