@@ -52,6 +52,7 @@
   ].join(",");
 
   var MODAL_SELECTORS = [
+    "#deck-update-backdrop.open",
     "#deck-select-backdrop.open",
     "#deck-quick-menu-backdrop.open",
     "[role='menu']",
@@ -73,6 +74,10 @@
   var quickMenuBackdrop = null;
   var selectBackdrop = null;
   var selectTarget = null;
+  var updateBackdrop = null;
+  var updateInfo = null;
+  var updatePollTimer = null;
+  var updateBusy = false;
   var topBarFocused = false;
   var activeRoomCard = null;
   var gamepadMode = true;
@@ -242,8 +247,21 @@
     if (isModalScope(scope)) {
       preferred =
         list.find(function (el) {
-          return el.classList.contains("primary") || el.classList.contains("deck-qm-btn");
-        }) || list[0];
+          return (
+            el.classList.contains("skin-netdisk-direct") ||
+            el.classList.contains("primary") ||
+            el.classList.contains("deck-qm-btn")
+          );
+        }) ||
+        list.find(function (el) {
+          return (
+            !el.classList.contains("pick-x") &&
+            !el.classList.contains("close") &&
+            !el.classList.contains("modal-close") &&
+            !/^(关闭|退出|取消|close)$/i.test((el.getAttribute("aria-label") || el.textContent || "").trim())
+          );
+        }) ||
+        list[0];
     } else if (preferMain !== false) {
       var homePage = document.querySelector(".page-home");
       if (homePage && isVisible(homePage)) {
@@ -519,6 +537,7 @@
         '    <button type="button" class="deck-qm-btn" data-qm="account">账号 / 个人中心</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="friends">打开好友 / 私信</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="inbox">打开站内信</button>' +
+        '    <button type="button" class="deck-qm-btn" data-qm="selfupdate">检查掌机启动器更新</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="reload">刷新启动器界面</button>' +
         '    <button type="button" class="deck-qm-btn danger" data-qm="exit">退出基米包启动器</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="close">取消</button>' +
@@ -549,6 +568,8 @@
             '[aria-label*="消息"], [title*="消息"], [aria-label*="站内信"], [aria-label*="Inbox" i], [title*="Inbox" i], [aria-label*="Message" i]'
           );
           if (m) m.click();
+        } else if (act === "selfupdate") {
+          checkSelfUpdate(true);
         } else if (act === "reload") {
           window.location.reload();
         } else if (act === "exit") {
@@ -570,6 +591,258 @@
     clearFocus();
     scheduleAutoFocus(40);
     return true;
+  }
+
+  function deckRpc(command, payload) {
+    return fetch("/__deck__/rpc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        version: 1,
+        id: "deck-upd-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+        command: command,
+        payload: payload || {}
+      })
+    }).then(function (res) {
+      return res.json();
+    });
+  }
+
+  function formatBytes(n) {
+    if (!n || n <= 0) return "";
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  }
+
+  function stopSelfUpdatePoll() {
+    if (updatePollTimer) {
+      clearInterval(updatePollTimer);
+      updatePollTimer = null;
+    }
+  }
+
+  function closeSelfUpdateDialog() {
+    if (!updateBackdrop || !updateBackdrop.classList.contains("open")) return false;
+    if (updateBusy) return true;
+    stopSelfUpdatePoll();
+    updateBackdrop.classList.remove("open");
+    clearFocus();
+    scheduleAutoFocus(40);
+    return true;
+  }
+
+  function renderSelfUpdateStatus(st) {
+    if (!updateBackdrop) return;
+    var wrap = updateBackdrop.querySelector(".deck-upd-progress-wrap");
+    var textEl = updateBackdrop.querySelector(".deck-upd-status");
+    var barEl = updateBackdrop.querySelector(".deck-upd-bar-fill");
+    var applyBtn = updateBackdrop.querySelector('[data-upd="apply"]');
+    var laterBtn = updateBackdrop.querySelector('[data-upd="later"]');
+    var state = (st && st.state ? String(st.state) : "idle").toLowerCase();
+    var msg = (st && (st.message || st.error)) || "";
+
+    wrap.classList.add("visible");
+    textEl.classList.toggle("error", state === "failed" || state === "error");
+
+    var pct = 0;
+    if (state === "downloading") {
+      if (st.bytesTotal > 0) {
+        pct = Math.min(95, Math.round((st.bytesDone / st.bytesTotal) * 100));
+        msg = msg || ("正在下载更新包… " + pct + "% (" + formatBytes(st.bytesDone) + " / " + formatBytes(st.bytesTotal) + ")");
+      } else {
+        pct = 25;
+        msg = msg || "正在下载更新包…";
+      }
+    } else if (state === "verifying") {
+      pct = 96;
+      msg = msg || "正在校验 SHA-256 完整性…";
+    } else if (state === "installing") {
+      pct = 98;
+      msg = msg || "正在备份旧版并安装更新…";
+    } else if (state === "installed" || state === "restarting") {
+      pct = 100;
+      msg = msg || "更新安装完成！请退出并重新打开启动器以应用新版本。";
+    } else if (state === "failed" || state === "error") {
+      msg = "更新失败：" + (st.error || st.message || "请检查网络后重试");
+    }
+
+    textEl.textContent = msg;
+    barEl.style.width = pct + "%";
+
+    var active = state === "checking" || state === "downloading" || state === "verifying" || state === "installing";
+    updateBusy = active;
+    if (applyBtn) {
+      applyBtn.disabled = active;
+      if (state === "installed" || state === "restarting") {
+        applyBtn.textContent = "关闭启动器";
+        applyBtn.setAttribute("data-upd", "exit");
+        applyBtn.disabled = false;
+      } else if (active) {
+        applyBtn.textContent = "正在更新…";
+      } else {
+        applyBtn.textContent = "立即更新";
+        applyBtn.setAttribute("data-upd", "apply");
+      }
+    }
+    if (laterBtn) {
+      laterBtn.disabled = active;
+      laterBtn.textContent = state === "installed" ? "稍后重启" : "稍后再说";
+    }
+    if (!active) {
+      stopSelfUpdatePoll();
+    }
+  }
+
+  function startSelfUpdateApply() {
+    if (!updateInfo || updateBusy) return;
+    updateBusy = true;
+    renderSelfUpdateStatus({ state: "downloading", message: "正在启动更新下载…", bytesDone: 0, bytesTotal: 0 });
+    deckRpc("deck.selfUpdate.apply", {
+      assetName: updateInfo.assetName || "HajimiDeck-WebUI-Release.tar.gz",
+      assetUrl: updateInfo.assetUrl || "",
+      assetSize: updateInfo.assetSize || 0,
+      checksumUrl: updateInfo.checksumUrl || "",
+      latestVersion: updateInfo.latestVersion || "",
+      tagName: updateInfo.tagName || "",
+      targetVersion: updateInfo.latestVersion || updateInfo.tagName || ""
+    })
+      .then(function (res) {
+        if (!res || !res.ok) {
+          var errMsg = (res && res.error && res.error.message) || "启动更新失败";
+          renderSelfUpdateStatus({ state: "failed", error: errMsg });
+          return;
+        }
+        renderSelfUpdateStatus(res.data || { state: "downloading" });
+        stopSelfUpdatePoll();
+        updatePollTimer = setInterval(function () {
+          deckRpc("deck.selfUpdate.status", {})
+            .then(function (sr) {
+              if (sr && sr.ok && sr.data) {
+                renderSelfUpdateStatus(sr.data);
+              }
+            })
+            .catch(function () {});
+        }, 500);
+      })
+      .catch(function () {
+        renderSelfUpdateStatus({ state: "failed", error: "无法连接本地更新服务" });
+      });
+  }
+
+  function openSelfUpdateDialog(info, manual) {
+    updateInfo = info || {};
+    if (!updateBackdrop) {
+      updateBackdrop = document.createElement("div");
+      updateBackdrop.id = "deck-update-backdrop";
+      updateBackdrop.innerHTML =
+        '<div id="deck-update-dialog" role="dialog" aria-modal="true" aria-label="掌机启动器更新">' +
+        '  <div class="deck-upd-head">' +
+        '    <div class="deck-upd-title"></div>' +
+        '    <div class="deck-upd-ver"></div>' +
+        '  </div>' +
+        '  <div class="deck-upd-meta"></div>' +
+        '  <div class="deck-upd-notes" tabindex="0"></div>' +
+        '  <div class="deck-upd-progress-wrap">' +
+        '    <div class="deck-upd-status"></div>' +
+        '    <div class="deck-upd-bar"><div class="deck-upd-bar-fill"></div></div>' +
+        '  </div>' +
+        '  <div class="deck-upd-actions">' +
+        '    <button type="button" class="deck-upd-btn" data-upd="later">稍后再说</button>' +
+        '    <button type="button" class="deck-upd-btn primary" data-upd="apply">立即更新</button>' +
+        '  </div>' +
+        '</div>';
+      document.body.appendChild(updateBackdrop);
+      updateBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === updateBackdrop) {
+          closeSelfUpdateDialog();
+          return;
+        }
+        var btn = ev.target && ev.target.closest ? ev.target.closest("[data-upd]") : null;
+        if (!btn || btn.disabled) return;
+        var act = btn.getAttribute("data-upd");
+        if (act === "later") {
+          closeSelfUpdateDialog();
+        } else if (act === "apply") {
+          startSelfUpdateApply();
+        } else if (act === "exit") {
+          if (window.__DECK_BRIDGE__) {
+            window.__DECK_BRIDGE__.callRpc("window.close", {});
+          }
+          window.close();
+        }
+      });
+    }
+
+    var titleEl = updateBackdrop.querySelector(".deck-upd-title");
+    var verEl = updateBackdrop.querySelector(".deck-upd-ver");
+    var metaEl = updateBackdrop.querySelector(".deck-upd-meta");
+    var notesEl = updateBackdrop.querySelector(".deck-upd-notes");
+    var wrapEl = updateBackdrop.querySelector(".deck-upd-progress-wrap");
+    var applyBtn = updateBackdrop.querySelector('[data-upd="apply"], [data-upd="exit"]');
+    var laterBtn = updateBackdrop.querySelector('[data-upd="later"]');
+
+    var hasUpdate = !!info.hasUpdate;
+    var curVer = String(info.currentVersion || "0.0.0").replace(/^[vV]/, "");
+    var newVer = String(info.latestVersion || info.tagName || curVer).replace(/^[vV]/, "");
+    titleEl.textContent = hasUpdate ? "发现掌机启动器新版本" : "掌机启动器更新检查";
+    verEl.textContent = hasUpdate ? ("v" + curVer + " → v" + newVer) : ("当前 v" + curVer);
+
+    var metaParts = [];
+    if (info.publishedAt) metaParts.push("发布时间：" + String(info.publishedAt).slice(0, 10));
+    if (info.assetSize > 0) metaParts.push("大小：" + formatBytes(info.assetSize));
+    if (info.gameRunning) metaParts.push("游戏运行中，请先退出游戏后再更新");
+    metaEl.textContent = metaParts.join(" · ") || (hasUpdate ? "更新前会自动备份当前版本并保留原版组件与存档。" : "");
+
+    if (hasUpdate) {
+      notesEl.textContent = (info.notes && String(info.notes).trim()) || "本次发布未附带详细更新日志。";
+    } else if (info.error) {
+      notesEl.textContent = "检查更新失败：" + info.error;
+    } else {
+      notesEl.textContent = manual ? "当前已是最新版本，无需更新。" : "";
+    }
+
+    wrapEl.classList.remove("visible");
+    updateBusy = false;
+    if (applyBtn) {
+      applyBtn.setAttribute("data-upd", "apply");
+      applyBtn.textContent = "立即更新";
+      applyBtn.style.display = hasUpdate ? "" : "none";
+      applyBtn.disabled = !!info.gameRunning;
+    }
+    if (laterBtn) {
+      laterBtn.disabled = false;
+      laterBtn.textContent = hasUpdate ? "稍后再说" : "关闭";
+    }
+
+    updateBackdrop.classList.add("open");
+    clearFocus();
+    scheduleAutoFocus(30);
+  }
+
+  function checkSelfUpdate(manual) {
+    deckRpc("deck.selfUpdate.check", { manual: !!manual })
+      .then(function (res) {
+        if (!res || !res.ok || !res.data) {
+          if (manual) {
+            openSelfUpdateDialog({
+              hasUpdate: false,
+              currentVersion: "?",
+              error: (res && res.error && res.error.message) || "后端暂未启用自动更新服务"
+            }, true);
+          }
+          return;
+        }
+        var data = res.data;
+        if (data.hasUpdate || manual) {
+          openSelfUpdateDialog(data, manual);
+        }
+      })
+      .catch(function () {
+        if (manual) {
+          openSelfUpdateDialog({ hasUpdate: false, currentVersion: "?", error: "无法连接更新检查接口" }, true);
+        }
+      });
   }
 
   function openSelectOverlay(sel) {
@@ -679,6 +952,7 @@
   }
 
   function handleBack() {
+    if (closeSelfUpdateDialog()) return;
     if (closeSelectOverlay()) return;
     if (closeQuickMenu()) return;
     if (topBarFocused) {
@@ -1050,11 +1324,14 @@
   function boot() {
     setGamepadMode(true);
     ensureHintBar();
-    var root = document.getElementById("root") || document.body;
-    if (root) {
-      domObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "aria-disabled"] });
+    var target = document.body || document.getElementById("root");
+    if (target) {
+      domObserver.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "aria-disabled"] });
     }
     scheduleAutoFocus(300);
+    setTimeout(function () {
+      checkSelfUpdate(false);
+    }, 1800);
     rafId = window.requestAnimationFrame(pollGamepads);
   }
 

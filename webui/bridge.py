@@ -2,6 +2,9 @@
 import base64
 import copy
 from datetime import datetime, timezone
+import hashlib
+import html
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -10,10 +13,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
-from urllib.parse import urlsplit
+import urllib.error
+import urllib.request
+from urllib.parse import quote, unquote, urljoin, urlsplit
 import uuid
 import weakref
 
@@ -205,6 +211,12 @@ SKIN_QUERIES = {
 ONLINE_SKIN_READS = {"skins.hdSize"}
 ONLINE_SKIN_WRITES = {"skins.get", "skins.portable.get", "skins.portable.remove"}
 REDEEM_COMMANDS = {"skins.redeem.start", "skins.redeem.status", "skins.redeem.cancel"}
+SELF_UPDATE_COMMANDS = {"deck.selfUpdate.check", "deck.selfUpdate.apply", "deck.selfUpdate.status"}
+SELF_UPDATE_ASSET = "HajimiDeck-WebUI-Release.tar.gz"
+SELF_UPDATE_API = "https://api.github.com/repos/mingqiu0511/nightreign-hajimi-deck-webui/releases/latest"
+SELF_UPDATE_HOSTS = {
+    "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+}
 SOCIAL = ("account.", "lobby.", "records.", "sponsor.", "lan.", "special.", "deck.",
           "ratings.", "surveys.", "feedback.")
 ROOM_COMMANDS = {
@@ -238,7 +250,7 @@ READS = CACHED | SKIN_QUERIES | ONLINE_SKIN_READS | {"skins.redeem.status", "ski
     "integrity.quick", "surveys.context", "launch.preflight", "launch.preview",
     "launch.runningProcesses", "launch.dllPolicy", "launch.regulationCheck",
     "ratings.query", "ratings.board", "feedback.tracker", "feedback.config",
-}
+} | {"deck.selfUpdate.check", "deck.selfUpdate.status"}
 
 ACCOUNT_SOCIAL = {
     "account.friends.add", "account.friends.act", "account.friends.invite", "account.friends.note",
@@ -514,7 +526,9 @@ class RedeemWorker(DeckWorker):
         local = data/"Runtime/Native/DamageMeter"
         local.mkdir(parents=True)
         (local/"Records").symlink_to(records, target_is_directory=True)
-        command = ["/usr/bin/bwrap", "--die-with-parent", "--ro-bind", "/", "/",
+        # Omit --die-with-parent: PR_SET_PDEATHSIG fires when the short-lived
+        # _redeem_start thread exits on Linux. process_group=True handles cleanup.
+        command = ["/usr/bin/bwrap", "--ro-bind", "/", "/",
                    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
                    "--bind", home, home,
                    "--bind", staged_skins, data/"Skins",
@@ -524,6 +538,206 @@ class RedeemWorker(DeckWorker):
         # Deliberately keep the network namespace shared. The service must reach
         # the original feed and account endpoints while its files stay staged.
         self.spawn(bridge, version, home, env, command)
+
+
+class _NoUpdateRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(request.full_url, code, "redirect disabled", headers, fp)
+
+
+def _update_version(value):
+    value = str(value or "0.0.0").strip()
+    value = re.sub(r"^[vV]", "", value)
+    numbers = re.findall(r"\d+", value)
+    return tuple(int(item) for item in numbers) if numbers else (0,)
+
+
+def _update_version_text(path):
+    try:
+        value = path.read_text("utf-8").strip()
+    except (OSError, UnicodeError):
+        value = "0.0.0"
+    return value or "0.0.0"
+
+
+def _update_mirror_url(url):
+    mirror = os.environ.get("HAJIMI_UPDATE_MIRROR", "").strip()
+    if not mirror:
+        return url
+    parts = urlsplit(mirror)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("HAJIMI_UPDATE_MIRROR must be an HTTPS URL")
+    return mirror.rstrip("/") + "/" + url.lstrip("/")
+
+
+def _allowed_update_url(raw):
+    if not isinstance(raw, str) or len(raw) > 4096:
+        return False
+    parts = urlsplit(raw)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        return False
+    try:
+        if parts.port not in (None, 443):
+            return False
+    except ValueError:
+        return False
+    hostname = parts.hostname.lower().rstrip(".")
+    if hostname in SELF_UPDATE_HOSTS:
+        return True
+    mirror = os.environ.get("HAJIMI_UPDATE_MIRROR", "").strip()
+    if mirror:
+        mirror_parts = urlsplit(mirror)
+        return (mirror_parts.scheme == "https" and bool(mirror_parts.hostname) and
+                hostname == mirror_parts.hostname.lower().rstrip("."))
+    return False
+
+
+def _allowed_update_api_url(raw):
+    """Allow an HTTPS API override while keeping credentials and odd ports out."""
+    try:
+        parsed = urlsplit(str(raw))
+    except ValueError:
+        return False
+    return (parsed.scheme == "https" and bool(parsed.hostname) and
+            not parsed.username and not parsed.password and
+            parsed.port in (None, 443))
+
+
+def _safe_update_tar_extract(archive, destination):
+    destination = Path(destination).resolve()
+    with tarfile.open(archive, "r:gz") as bundle:
+        members = []
+        for member in bundle.getmembers():
+            name = member.name.replace("\\", "/")
+            path = Path(name)
+            if not name or path.is_absolute() or ".." in path.parts:
+                raise ValueError("release archive contains an unsafe path")
+            if member.issym() or member.islnk() or not (member.isdir() or member.isfile()):
+                raise ValueError("release archive contains an unsafe entry")
+            target = (destination / path).resolve()
+            if not target.is_relative_to(destination):
+                raise ValueError("release archive escapes its temporary directory")
+            members.append(member)
+        for member in sorted(members, key=lambda item: (not item.isdir(), item.name.count("/"))):
+            target = destination / Path(member.name.replace("\\", "/"))
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                try:
+                    target.chmod(0o755)
+                except OSError:
+                    pass
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = bundle.extractfile(member)
+            if source is None:
+                raise ValueError("release archive contains an unreadable file")
+            with source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+            try:
+                target.chmod(0o644)
+            except OSError:
+                pass
+
+
+def _checksum_entries(path):
+    entries = []
+    for line in Path(path).read_text("utf-8").splitlines():
+        match = re.match(r"^([0-9a-fA-F]{64})\s+[* ](.+?)\s*$", line)
+        if match:
+            entries.append((match.group(1).lower(), match.group(2).replace("\\", "/")))
+    return entries
+
+
+_GITHUB_API_LATEST_RE = re.compile(
+    r"^https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/latest/?$"
+)
+
+
+def _github_repo_from_api(api_url):
+    match = _GITHUB_API_LATEST_RE.match(str(api_url or "").strip())
+    if not match:
+        return None
+    repo = match.group(1)
+    if ".." in repo.split("/"):
+        return None
+    return repo
+
+
+class _GitHubReleasePageParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title = ""
+        self.published_at = ""
+        self._in_title = False
+        self._title_parts = []
+        self._in_body = False
+        self._body_depth = 0
+        self._skip_depth = 0
+        self._body_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        classes = (attr.get("class") or "").split()
+        if not self.published_at and tag == "relative-time" and attr.get("datetime"):
+            self.published_at = attr["datetime"].strip()
+        if not self.title and not self._in_title and tag == "h1" and attr.get("data-view-component") == "true":
+            self._in_title = True
+            self._title_parts = []
+            return
+        if self._in_body:
+            if tag in ("script", "style"):
+                self._skip_depth += 1
+                return
+            if tag == "div":
+                self._body_depth += 1
+            elif tag == "br":
+                self._body_parts.append("\n")
+            elif tag == "li":
+                self._body_parts.append("\n- ")
+            elif tag in ("p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "tr"):
+                self._body_parts.append("\n")
+            return
+        if not self._body_parts and tag == "div" and "markdown-body" in classes:
+            self._in_body = True
+            self._body_depth = 1
+
+    def handle_endtag(self, tag):
+        if self._in_title and tag == "h1":
+            self._in_title = False
+            self.title = re.sub(r"\s+", " ", "".join(self._title_parts)).strip()
+            return
+        if not self._in_body:
+            return
+        if tag in ("script", "style") and self._skip_depth:
+            self._skip_depth -= 1
+            return
+        if tag == "div":
+            self._body_depth -= 1
+            if self._body_depth <= 0:
+                self._in_body = False
+            return
+        if tag in ("p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "ul", "ol", "tr"):
+            self._body_parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self._title_parts.append(data)
+        elif self._in_body and not self._skip_depth:
+            self._body_parts.append(data)
+
+    def notes_text(self):
+        lines = [line.rstrip() for line in "".join(self._body_parts).replace("\r\n", "\n").splitlines()]
+        compact = []
+        blank = False
+        for line in lines:
+            if not line.strip():
+                if compact and not blank:
+                    compact.append("")
+                blank = True
+            else:
+                compact.append(line)
+                blank = False
+        return "\n".join(compact).strip()[:8000]
 
 
 class Bridge:
@@ -575,8 +789,16 @@ class Bridge:
         self.redeem_slot = None
         self.redeem_previous = None
         self.redeem_thread = None
+        self.redeem_request_finished = False
         self.redeem_state = self._redeem_idle()
         weakref.finalize(self, self._stop_redeem)
+        self.self_update_lock = threading.RLock()
+        self.self_update_thread = None
+        self.self_update_status = dict(
+            state="idle", message="", bytesDone=0, bytesTotal=0,
+            currentVersion=_update_version_text(ROOT/"webui/VERSION"),
+            targetVersion="", error="", canRestart=False,
+        )
         self.cache = {}
         self.epoch = 0
         self.inventory_cache = None
@@ -916,6 +1138,325 @@ class Bridge:
         result.update(written=True, path=str(path), bytes=len(data))
         return result
 
+    def _self_update_status_view(self):
+        with self.self_update_lock:
+            return dict(self.self_update_status)
+
+    def _set_self_update_status(self, **changes):
+        with self.self_update_lock:
+            self.self_update_status.update(changes)
+            value = dict(self.self_update_status)
+        try:
+            self.emit("deck.selfUpdate.status", value)
+        except Exception:
+            pass
+        return value
+
+    def _self_update_game_running(self):
+        saves = getattr(self, "saves", None)
+        try:
+            saving = bool(saves and saves.running())
+        except (AttributeError, OSError, RuntimeError):
+            saving = True
+        return self.phase != "idle" or saving
+
+    def _self_update_base_result(self, current):
+        return dict(currentVersion=current, latestVersion=current, hasUpdate=False,
+                    tagName="v" + current.lstrip("vV"), title="", notes="",
+                    publishedAt="", assetName=SELF_UPDATE_ASSET, assetUrl="",
+                    assetSize=0, checksumUrl="", htmlUrl="",
+                    gameRunning=self._self_update_game_running(), error="")
+
+    def _self_update_open(self, url, headers=None, api=False, follow_redirects=True,
+                          timeout=10, max_redirects=5):
+        validator = _allowed_update_api_url if api else _allowed_update_url
+        current_url = url
+        opener = urllib.request.build_opener(_NoUpdateRedirect())
+        for _ in range(max_redirects + 1):
+            if not validator(current_url):
+                raise ValueError("update URL is not allow-listed")
+            request = urllib.request.Request(current_url, headers=headers or {})
+            try:
+                response = opener.open(request, timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                if follow_redirects and exc.code in (301, 302, 303, 307, 308):
+                    location = exc.headers.get("Location") if exc.headers else ""
+                    exc.close()
+                    if not location:
+                        raise
+                    next_url = urljoin(current_url, location)
+                    if not validator(next_url):
+                        raise ValueError("update redirect URL is not allow-listed")
+                    current_url = next_url
+                    continue
+                raise
+            final_url = getattr(response, "geturl", lambda: current_url)()
+            if not validator(final_url):
+                response.close()
+                raise ValueError("update response URL is not allow-listed")
+            return response
+        raise ValueError("too many update redirects")
+
+    def _self_update_from_api_release(self, release, current):
+        require(isinstance(release, dict), "release response is invalid")
+        tag = str(release.get("tag_name") or "").strip()
+        latest = tag.lstrip("vV") or current
+        assets = release.get("assets")
+        require(isinstance(assets, list), "release assets are invalid")
+        asset = next((item for item in assets if isinstance(item, dict) and
+                      item.get("name") == SELF_UPDATE_ASSET), None)
+        require(asset is not None, f"release asset missing: {SELF_UPDATE_ASSET}")
+        asset_url = str(asset.get("browser_download_url") or "")
+        require(_allowed_update_url(asset_url), "release asset URL is not allow-listed")
+        asset_url = _update_mirror_url(asset_url)
+        checksum = next((item for item in assets if isinstance(item, dict) and
+                         item.get("name") == "SHA256SUMS.txt"), None)
+        checksum_url = str(checksum.get("browser_download_url") or "") if checksum else ""
+        if checksum_url:
+            require(_allowed_update_url(checksum_url), "checksum URL is not allow-listed")
+            checksum_url = _update_mirror_url(checksum_url)
+        return dict(
+            latestVersion=latest, hasUpdate=_update_version(latest) > _update_version(current),
+            tagName=tag or "v" + latest, title=str(release.get("name") or tag or latest),
+            notes=str(release.get("body") or "")[:8000],
+            publishedAt=str(release.get("published_at") or ""), assetUrl=asset_url,
+            assetSize=int(asset.get("size") or 0), checksumUrl=checksum_url,
+            htmlUrl=str(release.get("html_url") or ""),
+        )
+
+    def _self_update_check_github_web(self, repo, current):
+        """Fallback to github.com HTML endpoints when api.github.com is rate-limited."""
+        headers = {"User-Agent": "HajimiDeck-SelfUpdate/1.0", "Accept": "text/html"}
+        latest_url = f"https://github.com/{repo}/releases/latest"
+        with self._self_update_open(latest_url, headers, api=False, timeout=10) as response:
+            final_url = getattr(response, "geturl", lambda: "")()
+            page_html = response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+        match = re.search(r"/releases/tag/([^/?#]+)", final_url)
+        require(match is not None, "未能从 GitHub 发布页解析最新版本号")
+        tag = unquote(match.group(1)).strip()
+        require(bool(tag) and "/" not in tag and ".." not in tag, "GitHub 发布标签无效")
+        latest = tag.lstrip("vV") or current
+        parser = _GitHubReleasePageParser()
+        parser.feed(page_html)
+        parser.close()
+        assets_url = f"https://github.com/{repo}/releases/expanded_assets/{quote(tag, safe='')}"
+        with self._self_update_open(assets_url, headers, api=False, timeout=10) as response:
+            assets_html = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
+        links = {}
+        for href in re.findall(r'href="([^"]+/releases/download/[^"]+)"', assets_html):
+            full = urljoin("https://github.com", html.unescape(href))
+            name = unquote(urlsplit(full).path.rsplit("/", 1)[-1])
+            if name and name not in links:
+                links[name] = full
+        asset_url = links.get(SELF_UPDATE_ASSET, "")
+        require(bool(asset_url), f"release asset missing: {SELF_UPDATE_ASSET}")
+        require(_allowed_update_url(asset_url), "release asset URL is not allow-listed")
+        asset_url = _update_mirror_url(asset_url)
+        checksum_url = links.get("SHA256SUMS.txt", "")
+        if checksum_url:
+            require(_allowed_update_url(checksum_url), "checksum URL is not allow-listed")
+            checksum_url = _update_mirror_url(checksum_url)
+        return dict(
+            latestVersion=latest, hasUpdate=_update_version(latest) > _update_version(current),
+            tagName=tag, title=parser.title or tag,
+            notes=parser.notes_text(), publishedAt=parser.published_at,
+            assetUrl=asset_url, assetSize=0, checksumUrl=checksum_url,
+            htmlUrl=f"https://github.com/{repo}/releases/tag/{quote(tag, safe='')}",
+        )
+
+    def _self_update_check(self, payload):
+        del payload
+        current = _update_version_text(ROOT/"webui/VERSION")
+        self._set_self_update_status(state="checking", message="正在检查更新", error="",
+                                     currentVersion=current, targetVersion="", canRestart=False)
+        result = self._self_update_base_result(current)
+        if self.preview:
+            result.update(title="预览模式", error="")
+            self._set_self_update_status(state="idle", message="预览模式未联网",
+                                         currentVersion=current, targetVersion=current,
+                                         canRestart=False)
+            return result
+        try:
+            api = os.environ.get("HAJIMI_SELF_UPDATE_API", SELF_UPDATE_API).strip() or SELF_UPDATE_API
+            if not _allowed_update_api_url(api):
+                raise ValueError("update API URL is not allow-listed")
+            repo = _github_repo_from_api(api)
+            parsed = None
+            try:
+                with self._self_update_open(api, {
+                        "Accept": "application/vnd.github+json",
+                        "User-Agent": "HajimiDeck-SelfUpdate/1.0",
+                }, api=True, timeout=8) as response:
+                    release = json.loads(response.read(8 * 1024 * 1024).decode("utf-8"))
+                parsed = self._self_update_from_api_release(release, current)
+            except urllib.error.HTTPError as exc:
+                code = exc.code
+                exc.close()
+                if repo and code in (403, 429, 500, 502, 503, 504):
+                    parsed = self._self_update_check_github_web(repo, current)
+                else:
+                    raise
+            except (ValueError, CommandError):
+                if repo:
+                    parsed = self._self_update_check_github_web(repo, current)
+                else:
+                    raise
+            result.update(parsed)
+            self._set_self_update_status(state="idle", message="", currentVersion=current,
+                                         targetVersion=result["latestVersion"] if result["hasUpdate"] else current,
+                                         canRestart=False)
+            return result
+        except Exception as exc:
+            message = str(exc) or "检查更新失败"
+            result["error"] = message[:500]
+            result["hasUpdate"] = False
+            self._set_self_update_status(state="failed", message=message[:500], error=message[:500],
+                                         currentVersion=current, targetVersion="", canRestart=False)
+            return result
+
+    def _download_self_update(self, url, destination, total=0):
+        with self._self_update_open(url, {"User-Agent": "HajimiDeck-SelfUpdate/1.0"},
+                                    timeout=30) as response:
+            if not total:
+                try:
+                    total = int(response.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    total = 0
+            done = 0
+            with Path(destination).open("wb") as output:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    done += len(chunk)
+                    self._set_self_update_status(bytesDone=done, bytesTotal=total)
+        return done, total
+
+    def _verify_self_update_checksums(self, checksum_file, archive, extracted):
+        entries = _checksum_entries(checksum_file)
+        require(entries, "SHA256SUMS.txt is invalid")
+        archive_matches = [expected for expected, name in entries
+                           if Path(name).name == archive.name]
+        if archive_matches:
+            digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+            require(digest == archive_matches[0], "release archive checksum mismatch")
+        else:
+            root = Path(extracted).resolve()
+            for expected, name in entries:
+                rel = Path(name)
+                require(not rel.is_absolute() and ".." not in rel.parts,
+                        f"checksum file path is unsafe: {name}")
+                path = (root / rel).resolve()
+                require(path.is_relative_to(root), f"checksum file escapes root: {name}")
+                require(path.is_file() and not (root / rel).is_symlink(),
+                        f"checksum file entry missing: {name}")
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                require(digest == expected, f"package checksum mismatch: {name}")
+
+    def _self_update_worker(self, payload):
+        temporary = None
+        current = _update_version_text(ROOT/"webui/VERSION")
+        target = str(payload.get("targetVersion") or payload.get("latestVersion") or
+                     payload.get("tagName") or payload.get("version") or "").lstrip("vV")
+        try:
+            if self.preview:
+                time.sleep(0.01)
+                self._set_self_update_status(state="installed", message="预览模式未执行安装",
+                                             currentVersion=current, targetVersion=target or current,
+                                             bytesDone=0, bytesTotal=0, error="", canRestart=False)
+                return
+            temporary = Path(tempfile.mkdtemp(prefix="hajimi-self-update-"))
+            archive = temporary / SELF_UPDATE_ASSET
+            self._set_self_update_status(state="downloading", message="正在下载更新", error="")
+            self._download_self_update(payload["assetUrl"], archive, int(payload.get("assetSize") or 0))
+            checksum_url = str(payload.get("checksumUrl") or "")
+            checksum_file = None
+            if checksum_url:
+                checksum_file = temporary / "SHA256SUMS.txt"
+                self._download_self_update(checksum_url, checksum_file)
+                self._set_self_update_status(
+                    bytesDone=archive.stat().st_size,
+                    bytesTotal=int(payload.get("assetSize") or archive.stat().st_size))
+            self._set_self_update_status(state="verifying", message="正在校验更新包")
+            extracted = temporary / "extracted"
+            extracted.mkdir()
+            _safe_update_tar_extract(archive, extracted)
+            installers = [item for item in extracted.rglob("install-steamdeck.sh")
+                          if item.is_file() and not item.is_symlink()]
+            require(len(installers) == 1, "install-steamdeck.sh is missing or ambiguous")
+            package_root = installers[0].parent
+            if checksum_file:
+                self._verify_self_update_checksums(checksum_file, archive, package_root)
+            else:
+                internal = next((item for item in package_root.rglob("SHA256SUMS.txt")
+                                 if item.is_file() and not item.is_symlink()), None)
+                if internal:
+                    self._verify_self_update_checksums(internal, archive, internal.parent)
+            bash = shutil.which("bash") or "/bin/bash"
+            self._set_self_update_status(state="installing", message="正在安装更新")
+            completed = subprocess.run([bash, str(installers[0])], cwd=package_root,
+                                       check=False, capture_output=True, text=True, timeout=300)
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+                tail = ("：" + detail[-1][:200]) if detail else ""
+                require(False, f"更新安装脚本执行失败（退出码 {completed.returncode}）{tail}")
+            self._set_self_update_status(state="installed", message="更新已安装，请重启掌机壳子",
+                                         currentVersion=current, targetVersion=target or current,
+                                         error="", canRestart=True)
+        except Exception as exc:
+            message = str(exc) or "update failed"
+            self._set_self_update_status(state="failed", message=message[:500], error=message[:500],
+                                         currentVersion=current, targetVersion=target, canRestart=False)
+        finally:
+            if temporary:
+                shutil.rmtree(temporary, ignore_errors=True)
+
+    def self_update(self, command, payload):
+        if command == "deck.selfUpdate.status":
+            return self._self_update_status_view()
+        if command == "deck.selfUpdate.check":
+            return self._self_update_check(payload)
+        if command == "deck.selfUpdate.apply":
+            require(not self._self_update_game_running(), "请先退出游戏后再更新")
+            if self.preview:
+                with self.self_update_lock:
+                    if self.self_update_thread and self.self_update_thread.is_alive():
+                        raise CommandError("UPDATE_IN_PROGRESS", "更新正在进行")
+                    current = _update_version_text(ROOT/"webui/VERSION")
+                    self._set_self_update_status(
+                        state="downloading", message="预览模式更新任务已开始", bytesDone=0,
+                        bytesTotal=0, currentVersion=current, targetVersion=current,
+                        error="", canRestart=False)
+                    self.self_update_thread = threading.Thread(
+                        target=self._self_update_worker, args=(dict(payload),),
+                        name="hajimi-self-update", daemon=True)
+                    self.self_update_thread.start()
+                return self._self_update_status_view()
+            asset_url = payload.get("assetUrl")
+            require(payload.get("assetName", SELF_UPDATE_ASSET) == SELF_UPDATE_ASSET,
+                    "更新包名称无效")
+            require(_allowed_update_url(asset_url), "更新下载地址不在白名单中")
+            checksum_url = payload.get("checksumUrl", "")
+            require(not checksum_url or _allowed_update_url(checksum_url),
+                    "校验文件地址不在白名单中")
+            with self.self_update_lock:
+                if self.self_update_thread and self.self_update_thread.is_alive():
+                    raise CommandError("UPDATE_IN_PROGRESS", "更新正在进行")
+                self._set_self_update_status(
+                    state="downloading", message="更新任务已开始", bytesDone=0,
+                    bytesTotal=max(0, int(payload.get("assetSize") or 0)),
+                    currentVersion=_update_version_text(ROOT/"webui/VERSION"),
+                    targetVersion=str(payload.get("targetVersion") or payload.get("latestVersion") or
+                                      payload.get("tagName") or payload.get("version") or "").lstrip("vV"),
+                    error="", canRestart=False)
+                self.self_update_thread = threading.Thread(
+                    target=self._self_update_worker, args=(dict(payload),),
+                    name="hajimi-self-update", daemon=True)
+                self.self_update_thread.start()
+            return self._self_update_status_view()
+        raise CommandError("INVALID_ARGUMENT", "未知的自更新命令")
+
     def dispatch(self, c, p):
         if c == "app.initialize":
             self.emit("window.stateChanged", dict(maximized=True))
@@ -928,6 +1469,8 @@ class Bridge:
             return self.integrity_quick()
         if c == "diagnostics.exportQuick":
             return self.export_quick_diagnostics()
+        if c in SELF_UPDATE_COMMANDS:
+            return self.self_update(c, p)
         if c == "lobby.feedbackPass":
             return {"pass": "", "expiresAt": ""}
         if c == "app.language.set":
@@ -1723,6 +2266,7 @@ class Bridge:
         worker, stage = self.redeem_worker, self.redeem_stage
         self.redeem_worker = self.redeem_stage = self.redeem_slot = None
         self.redeem_previous = None
+        self.redeem_request_finished = False
         if worker:
             worker.stop()
         if stage:
@@ -1756,7 +2300,11 @@ class Bridge:
         return stage, tmp, slot, previous
 
     def _commit_skin_stage(self, tmp, slot, previous):
-        self.skins.layers_for(slot)
+        # An empty catalog is a valid local state, but it is never a successful
+        # online redemption.  Without this guard an idle status from a request
+        # that returned no files could replace the active marker with an empty
+        # slot.
+        require(self.skins.layers_for(slot), "在线皮肤下载未生成可用皮肤")
         require(not self.saves.running() and self.skins.active() == previous,
                 "游戏或皮肤配置已变化")
         base = self.skins.BASE
@@ -1786,6 +2334,7 @@ class Bridge:
         finally:
             self.redeem_worker = self.redeem_stage = self.redeem_slot = None
             self.redeem_previous = None
+            self.redeem_request_finished = False
             if worker:
                 worker.stop()
             if stage:
@@ -1803,6 +2352,7 @@ class Bridge:
             worker = RedeemWorker(slot)
             self.redeem_stage, self.redeem_slot = stage, slot
             self.redeem_previous, self.redeem_worker = previous, worker
+            self.redeem_request_finished = False
             self.redeem_state = dict(self._redeem_idle("正在准备下载"), state="checking")
 
             def run():
@@ -1810,6 +2360,7 @@ class Bridge:
                     value = worker.call(self, command, p)
                     with self.redeem_lock:
                         if self.redeem_worker is worker:
+                            self.redeem_request_finished = True
                             self.redeem_state = self._redeem_view(value)
                 except Exception:
                     with self.redeem_lock:
@@ -1826,17 +2377,30 @@ class Bridge:
             worker = self.redeem_worker
             if worker is None:
                 return copy.deepcopy(self.redeem_state)
-            try:
-                status = self._redeem_view(worker.call(self, "skins.redeem.status", {}))
-            except Exception:
+            # The initial skins.get/redeem.start call is asynchronous at this
+            # layer.  Do not let the first 400 ms status poll win worker.lock
+            # and observe the service's pre-request idle state.
+            if not self.redeem_request_finished:
+                return copy.deepcopy(self.redeem_state)
+            initial_state = str(self.redeem_state.get("state", "")).lower()
+            if initial_state in {"failed", "error", "cancelled", "canceled"}:
+                return self._redeem_finish(copy.deepcopy(self.redeem_state), False)
+        try:
+            status = self._redeem_view(worker.call(self, "skins.redeem.status", {}))
+        except Exception:
+            with self.redeem_lock:
+                if self.redeem_worker is not worker:
+                    return copy.deepcopy(self.redeem_state)
                 return self._redeem_finish(dict(self.redeem_state, state="failed",
                                                 message="在线皮肤下载状态不可用"), False)
+        with self.redeem_lock:
+            if self.redeem_worker is not worker:
+                return copy.deepcopy(self.redeem_state)
             self.redeem_state = status
             state = status["state"].lower()
-            done = self.redeem_thread is not None and not self.redeem_thread.is_alive()
             if state in {"failed", "error", "cancelled", "canceled"}:
                 return self._redeem_finish(status, False)
-            if done and state in {"idle", "done", "complete", "completed", "success", "succeeded"}:
+            if state in {"idle", "done", "complete", "completed", "success", "succeeded"}:
                 return self._redeem_finish(status, True)
             return copy.deepcopy(status)
 

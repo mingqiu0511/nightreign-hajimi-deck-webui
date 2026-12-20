@@ -1806,6 +1806,46 @@ for line in sys.stdin:
         bridge.extra = self.root / "DeckWeb.dll"
         bridge.extra.write_bytes(b"dll")
         base = self.root / "wardrobe"
+        # Pre-create this fixture directory without a restrictive Windows mode.
+        # The production path uses 0700, which is correct on Deck but can cause
+        # the sandbox ACL to reject tempfile's child-directory creation.
+        base.mkdir()
+        class FixtureDirectory:
+            def __init__(self, path):
+                self.path = Path(path)
+                self.name = str(self.path)
+
+            def __enter__(self):
+                return self.name
+
+            def __exit__(self, *exc):
+                self.cleanup()
+
+            def cleanup(self):
+                shutil.rmtree(self.path, ignore_errors=True)
+
+        def fixture_directory(*, dir=None, **kwargs):
+            path = Path(dir) / (kwargs.get("prefix", "tmp-") + uuid.uuid4().hex)
+            path.mkdir()
+            return FixtureDirectory(path)
+
+        def fixture_mkdtemp(*, dir=None, prefix="tmp-", **kwargs):
+            path = Path(dir) / (prefix + uuid.uuid4().hex)
+            path.mkdir()
+            return str(path)
+
+        temporary_directory_patch = patch.object(
+            bridge_module.tempfile, "TemporaryDirectory", side_effect=fixture_directory)
+        mkdtemp_patch = patch.object(bridge_module.tempfile, "mkdtemp", side_effect=fixture_mkdtemp)
+        temporary_directory_patch.start()
+        mkdtemp_patch.start()
+        self.addCleanup(mkdtemp_patch.stop)
+        self.addCleanup(temporary_directory_patch.stop)
+        copy_previous_patch = patch.object(
+            bridge_module.subprocess, "run",
+            side_effect=lambda cmd, **kw: shutil.copytree(cmd[3], cmd[4]))
+        copy_previous_patch.start()
+        self.addCleanup(copy_previous_patch.stop)
         bridge.skins = SimpleNamespace(
             BASE=base,
             NATIVE=self.root / "native",
@@ -1875,6 +1915,369 @@ for line in sys.stdin:
             cancelled = bridge.handle_command("skins.redeem.cancel", {})
             self.assertEqual(cancelled["state"], "cancelled")
         self.assertEqual((base / "active").read_text().strip(), active_name)
+
+        # A status poll racing the initial request must not observe the
+        # service's pre-request idle state.  A request that returns checking
+        # and then leaves the thread must also fail closed when it produced no
+        # valid skin layer.
+        class ControlledRedeemWorker:
+            entered = threading.Event()
+            release = threading.Event()
+
+            def __init__(self, slot):
+                self.slot = Path(slot)
+                self.calls = []
+
+            def call(self, br, cmd, payload):
+                self.calls.append(cmd)
+                if cmd in ("skins.get", "skins.redeem.start"):
+                    self.entered.set()
+                    if payload.get("packageId") == "FAIL":
+                        self.release.set()
+                        return {"state": "failed", "bytesDone": 0, "bytesTotal": 100,
+                                "bytesPerSecond": 0, "message": "failed", "skins": []}
+                    self.assert_release = self.release.wait(2)
+                    return {"state": "checking", "bytesDone": 0, "bytesTotal": 100,
+                            "bytesPerSecond": 0, "message": "checking", "skins": []}
+                return {"state": "idle", "bytesDone": 0, "bytesTotal": 0,
+                        "bytesPerSecond": 0, "message": "", "skins": []}
+
+            def stop(self):
+                pass
+
+        with patch.object(bridge_module, "RedeemWorker", ControlledRedeemWorker):
+            started = bridge.handle_command("skins.get", {"packageId": "FAIL"})
+            self.assertEqual(started["state"], "checking")
+            bridge.redeem_thread.join(timeout=2)
+            failed = bridge.handle_command("skins.redeem.status", {})
+            self.assertEqual(failed["state"], "failed")
+            self.assertEqual(bridge.redeem_worker, None)
+
+            ControlledRedeemWorker.entered.clear()
+            ControlledRedeemWorker.release.clear()
+            started = bridge.handle_command("skins.get", {"packageId": "EMPTY"})
+            self.assertEqual(started["state"], "checking")
+            self.assertTrue(ControlledRedeemWorker.entered.wait(2))
+            polled = bridge.handle_command("skins.redeem.status", {})
+            self.assertEqual(polled["state"], "checking")
+            self.assertEqual(bridge.redeem_worker.calls, ["skins.get"])
+            ControlledRedeemWorker.release.set()
+            bridge.redeem_thread.join(timeout=2)
+            failed = bridge.handle_command("skins.redeem.status", {})
+            self.assertEqual(failed["state"], "failed")
+            self.assertEqual((base / "active").read_text().strip(), active_name)
+
+        # The same checking-then-idle sequence commits when the staged slot
+        # contains a validated skin layer.
+        class SuccessfulRedeemWorker(ControlledRedeemWorker):
+            def call(self, br, cmd, payload):
+                self.calls.append(cmd)
+                if cmd == "skins.redeem.start":
+                    content = self.slot / "Skins/selestia/content/parts"
+                    content.mkdir(parents=True)
+                    (content / "hd_m_7900.partsbnd.dcx").write_bytes(b"skin")
+                    self.entered.set()
+                    self.release.set()
+                    return {"state": "checking", "bytesDone": 0, "bytesTotal": 100,
+                            "bytesPerSecond": 0, "message": "checking", "skins": []}
+                return {"state": "idle", "bytesDone": 100, "bytesTotal": 100,
+                        "bytesPerSecond": 0, "message": "done", "skins": ["selestia"]}
+
+        bridge.skins.layers_for = lambda slot: ["--overlay-src", str(slot)] if \
+            (Path(slot) / "Skins/selestia/content/parts/hd_m_7900.partsbnd.dcx").is_file() else []
+        ControlledRedeemWorker.entered.clear()
+        ControlledRedeemWorker.release.clear()
+        with patch.object(bridge_module, "RedeemWorker", SuccessfulRedeemWorker):
+            started = bridge.handle_command("skins.redeem.start", {"code": "GOOD"})
+            self.assertEqual(started["state"], "checking")
+            bridge.redeem_thread.join(timeout=2)
+            committed = bridge.handle_command("skins.redeem.status", {})
+            self.assertEqual(committed["state"], "idle")
+            active_name = (base / "active").read_text().strip()
+            self.assertTrue((base / active_name /
+                             "Skins/selestia/content/parts/hd_m_7900.partsbnd.dcx").is_file())
+
+    def test_self_update_version_compare_and_preview_check(self):
+        from webui import bridge as bridge_module
+
+        self.assertEqual(bridge_module._update_version("V1.2.10"), (1, 2, 10))
+        self.assertGreater(bridge_module._update_version("1.0.1"),
+                           bridge_module._update_version("1.0.0"))
+        self.assertEqual(self.rpc("deck.selfUpdate.check")["hasUpdate"], False)
+        self.assertEqual(self.rpc("deck.selfUpdate.status")["state"], "idle")
+        self.rpc("deck.selfUpdate.apply")
+        self.server.bridge.self_update_thread.join(2)
+        self.assertEqual(self.rpc("deck.selfUpdate.status")["state"], "installed")
+
+    def test_self_update_check_success_no_update_and_network_fallback(self):
+        from webui import bridge as bridge_module
+
+        bridge = self.deck_bridge()
+        bridge.saves = Mock(running=Mock(return_value=False))
+
+        class Response:
+            def __init__(self, value):
+                self.value = json.dumps(value).encode("utf-8")
+                self.headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit=-1):
+                return self.value
+
+            def geturl(self):
+                return "https://api.github.com/repos/example/releases/latest"
+
+        release = {"tag_name": "v1.0.1", "name": "v1.0.1", "body": "fix",
+                   "published_at": "2026-12-21T00:00:00Z",
+                   "html_url": "https://github.com/example/releases/tag/v1.0.1",
+                   "assets": [
+                       {"name": "HajimiDeck-WebUI-Release.tar.gz", "size": 123,
+                        "browser_download_url": "https://github.com/example/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz"},
+                       {"name": "SHA256SUMS.txt", "size": 80,
+                        "browser_download_url": "https://github.com/example/releases/download/v1.0.1/SHA256SUMS.txt"},
+                   ]}
+        with patch.object(bridge, "_self_update_open", return_value=Response(release)):
+            result = bridge.handle_command("deck.selfUpdate.check", {})
+        self.assertTrue(result["hasUpdate"])
+        self.assertEqual(result["latestVersion"], "1.0.1")
+        self.assertEqual(result["assetName"], "HajimiDeck-WebUI-Release.tar.gz")
+
+        release["tag_name"] = "v1.0.0"
+        release["name"] = "v1.0.0"
+        with patch.object(bridge, "_self_update_open", return_value=Response(release)):
+            result = bridge.handle_command("deck.selfUpdate.check", {})
+        self.assertFalse(result["hasUpdate"])
+
+        with patch.object(bridge, "_self_update_open", side_effect=OSError("offline")):
+            result = bridge.handle_command("deck.selfUpdate.check", {})
+        self.assertFalse(result["hasUpdate"])
+        self.assertTrue(result["error"])
+        self.assertEqual(bridge.handle_command("deck.selfUpdate.status", {})["state"], "failed")
+
+    def test_self_update_apply_blocks_game_and_ssrf(self):
+        from webui import bridge as bridge_module
+
+        bridge = self.deck_bridge()
+        bridge.saves = Mock(running=Mock(return_value=False))
+        with self.assertRaisesRegex(CommandError, "请先退出游戏后再更新"):
+            bridge.phase = "running"
+            bridge.handle_command("deck.selfUpdate.apply", {
+                "assetUrl": "https://github.com/example/release/HajimiDeck-WebUI-Release.tar.gz",
+            })
+        bridge.phase = "idle"
+        with self.assertRaises(CommandError):
+            bridge.handle_command("deck.selfUpdate.apply", {
+                "assetUrl": "https://evil.invalid/HajimiDeck-WebUI-Release.tar.gz",
+            })
+        self.assertEqual(bridge.handle_command("deck.selfUpdate.status", {})["state"], "idle")
+
+    def test_self_update_download_extract_verify_and_status_flow(self):
+        from types import SimpleNamespace
+        from webui import bridge as bridge_module
+
+        bridge = self.deck_bridge()
+        bridge.saves = Mock(running=Mock(return_value=False))
+        package = self.root / "package" / "HajimiDeck-WebUI-Release"
+        package.mkdir(parents=True)
+        installer = package / "install-steamdeck.sh"
+        installer.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        archive_source = self.root / "source.tar.gz"
+        with tarfile.open(archive_source, "w:gz") as bundle:
+            bundle.add(package, arcname=package.name)
+        digest = hashlib.sha256(archive_source.read_bytes()).hexdigest()
+        sums_source = self.root / "SHA256SUMS.txt"
+        sums_source.write_text(f"{digest}  HajimiDeck-WebUI-Release.tar.gz\n", encoding="utf-8")
+        update_temp = self.root / "update-temp"
+        update_temp.mkdir()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake_download(url, destination, total=0):
+            source = sums_source if Path(destination).name == "SHA256SUMS.txt" else archive_source
+            if source == archive_source:
+                entered.set()
+                release.wait(2)
+            shutil.copyfile(source, destination)
+            bridge._set_self_update_status(bytesDone=source.stat().st_size,
+                                           bytesTotal=source.stat().st_size)
+            return source.stat().st_size, source.stat().st_size
+
+        with patch.object(bridge_module.tempfile, "mkdtemp", return_value=str(update_temp)), \
+             patch.object(bridge, "_download_self_update", side_effect=fake_download), \
+             patch("webui.bridge.subprocess.run",
+                   return_value=SimpleNamespace(returncode=0)) as runner:
+            initial = bridge.handle_command("deck.selfUpdate.apply", {
+                "assetName": "HajimiDeck-WebUI-Release.tar.gz",
+                "assetUrl": "https://github.com/example/release/HajimiDeck-WebUI-Release.tar.gz",
+                "checksumUrl": "https://github.com/example/release/SHA256SUMS.txt",
+                "assetSize": archive_source.stat().st_size,
+                "latestVersion": "1.0.1",
+            })
+            self.assertTrue(entered.wait(2))
+            self.assertEqual(initial["state"], "downloading")
+            release.set()
+            bridge.self_update_thread.join(10)
+            self.assertFalse(bridge.self_update_thread.is_alive())
+            self.assertTrue(runner.called, runner.call_args)
+        status = bridge.handle_command("deck.selfUpdate.status", {})
+        self.assertEqual(status["state"], "installed", status)
+        self.assertTrue(status["canRestart"])
+        self.assertEqual(status["targetVersion"], "1.0.1")
+
+    def test_self_update_redirect_allowlist_and_github_web_fallback(self):
+        import io
+        import urllib.error
+        from webui import bridge as bridge_module
+
+        bridge = self.deck_bridge()
+        bridge.saves = Mock(running=Mock(return_value=False))
+
+        class FakeOpener:
+            def __init__(self, responses):
+                self.responses = list(responses)
+                self.urls = []
+
+            def open(self, request, timeout=10):
+                self.urls.append(request.full_url)
+                item = self.responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+        class BytesResponse:
+            def __init__(self, data, url):
+                self.data = data if isinstance(data, bytes) else data.encode("utf-8")
+                self.url = url
+                self.headers = {"Content-Length": str(len(self.data))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit=-1):
+                return self.data
+
+            def geturl(self):
+                return self.url
+
+        redir_ok = urllib.error.HTTPError(
+            "https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz",
+            302, "Found",
+            {"Location": "https://release-assets.githubusercontent.com/asset/123"},
+            io.BytesIO(b""),
+        )
+        opener_ok = FakeOpener([redir_ok, BytesResponse(b"ok", "https://release-assets.githubusercontent.com/asset/123")])
+        with patch.object(bridge_module.urllib.request, "build_opener", return_value=opener_ok):
+            with bridge._self_update_open(
+                "https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz"
+            ) as resp:
+                self.assertEqual(resp.read(), b"ok")
+        self.assertEqual(len(opener_ok.urls), 2)
+
+        redir_bad = urllib.error.HTTPError(
+            "https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz",
+            302, "Found",
+            {"Location": "https://evil.invalid/payload"},
+            io.BytesIO(b""),
+        )
+        opener_bad = FakeOpener([redir_bad])
+        with patch.object(bridge_module.urllib.request, "build_opener", return_value=opener_bad):
+            with self.assertRaisesRegex(ValueError, "redirect URL is not allow-listed"):
+                bridge._self_update_open(
+                    "https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz"
+                )
+
+        rate_limited = urllib.error.HTTPError(
+            bridge_module.SELF_UPDATE_API, 403, "rate limit exceeded", {}, io.BytesIO(b"rate limit")
+        )
+        tag_html = (
+            '<h1 data-view-component="true">HajimiDeck WebUI v1.0.1</h1>'
+            '<relative-time datetime="2026-12-21T02:00:00Z">now</relative-time>'
+            '<div class="markdown-body my-3"><p>自动更新修复 &amp; 校验</p>'
+            '<div class="highlight"><pre>echo ok</pre></div><ul><li>修复 403 回退</li></ul></div>'
+        )
+        assets_html = (
+            '<a href="/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/HajimiDeck-WebUI-Release.tar.gz">tar</a>'
+            '<a href="/mingqiu0511/nightreign-hajimi-deck-webui/releases/download/v1.0.1/SHA256SUMS.txt">sha</a>'
+        )
+        def fake_open(url, headers=None, api=False, **kwargs):
+            if api:
+                raise rate_limited
+            if url.endswith("/releases/latest"):
+                return BytesResponse(
+                    tag_html,
+                    "https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/tag/v1.0.1",
+                )
+            if "/releases/expanded_assets/v1.0.1" in url:
+                return BytesResponse(assets_html, url)
+            raise AssertionError(f"unexpected url: {url}")
+
+        with patch.object(bridge, "_self_update_open", side_effect=fake_open):
+            checked = bridge.handle_command("deck.selfUpdate.check", {})
+        self.assertEqual(checked["error"], "")
+        self.assertTrue(checked["hasUpdate"])
+        self.assertEqual(checked["latestVersion"], "1.0.1")
+        self.assertEqual(checked["title"], "HajimiDeck WebUI v1.0.1")
+        self.assertEqual(checked["publishedAt"], "2026-12-21T02:00:00Z")
+        self.assertIn("自动更新修复 & 校验", checked["notes"])
+        self.assertIn("echo ok", checked["notes"])
+        self.assertIn("- 修复 403 回退", checked["notes"])
+        self.assertTrue(checked["assetUrl"].endswith("/HajimiDeck-WebUI-Release.tar.gz"))
+        self.assertTrue(checked["checksumUrl"].endswith("/SHA256SUMS.txt"))
+
+    def test_self_update_verifies_extracted_payload_checksums_and_blocks_traversal(self):
+        from types import SimpleNamespace
+        from webui import bridge as bridge_module
+
+        bridge = self.deck_bridge()
+        bridge.saves = Mock(running=Mock(return_value=False))
+        package = self.root / "pkg-payload" / "HajimiDeck-WebUI-Release"
+        (package / "webui").mkdir(parents=True)
+        installer = package / "install-steamdeck.sh"
+        installer.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        version_file = package / "webui" / "VERSION"
+        version_file.write_text("1.0.1\n", encoding="utf-8")
+        archive_source = self.root / "payload-source.tar.gz"
+        with tarfile.open(archive_source, "w:gz") as bundle:
+            bundle.add(package, arcname=package.name)
+        sums_source = self.root / "payload-SHA256SUMS.txt"
+        sums_source.write_text(
+            f"{hashlib.sha256(installer.read_bytes()).hexdigest()}  install-steamdeck.sh\n"
+            f"{hashlib.sha256(version_file.read_bytes()).hexdigest()}  webui/VERSION\n",
+            encoding="utf-8",
+        )
+        update_temp = self.root / "payload-update-temp"
+        update_temp.mkdir()
+
+        def fake_download(url, destination, total=0):
+            source = sums_source if Path(destination).name == "SHA256SUMS.txt" else archive_source
+            shutil.copyfile(source, destination)
+            return source.stat().st_size, source.stat().st_size
+
+        with patch.object(bridge_module.tempfile, "mkdtemp", return_value=str(update_temp)), \
+             patch.object(bridge, "_download_self_update", side_effect=fake_download), \
+             patch("webui.bridge.subprocess.run", return_value=SimpleNamespace(returncode=0)):
+            bridge.handle_command("deck.selfUpdate.apply", {
+                "assetUrl": "https://github.com/example/release/HajimiDeck-WebUI-Release.tar.gz",
+                "checksumUrl": "https://github.com/example/release/SHA256SUMS.txt",
+                "version": "1.0.1",
+            })
+            bridge.self_update_thread.join(10)
+        status = bridge.handle_command("deck.selfUpdate.status", {})
+        self.assertEqual(status["state"], "installed", status)
+        self.assertEqual(status["targetVersion"], "1.0.1")
+
+        bad_sums = self.root / "bad-SHA256SUMS.txt"
+        bad_sums.write_text(f"{'0' * 64}  ../escape.txt\n", encoding="utf-8")
+        with self.assertRaisesRegex(CommandError, "unsafe"):
+            bridge._verify_self_update_checksums(bad_sums, archive_source, package)
 
 
 if __name__ == "__main__":

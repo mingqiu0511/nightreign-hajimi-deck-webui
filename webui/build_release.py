@@ -19,6 +19,7 @@ from typing import Iterable
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILES = ("DeckWeb.dll", "DeckWeb.deps.json", "DeckWeb.runtimeconfig.json")
 SOURCE_SUFFIXES = {".py", ".md", ".cs", ".in", ".csproj", ".sh", ".desktop", ".json", ".c"}
+SOURCE_FILES = {"VERSION"}
 SKIP_PARTS = {"app", "obj", "__pycache__"}
 SENSITIVE_SUFFIXES = {".enc", ".cred", ".sl2", ".dpapi", ".log"}
 REQUIRED_REVIEW_FILES = ("doctor.py", "generate_compat_matrix.py", "COMPAT-MATRIX.md")
@@ -62,7 +63,7 @@ def _copy_webui_sources(source: Path, destination: Path) -> list[Path]:
             continue
         if any(part in SKIP_PARTS or part == "static" for part in relative.parts):
             continue
-        if path.suffix.lower() not in SOURCE_SUFFIXES:
+        if path.suffix.lower() not in SOURCE_SUFFIXES and path.name not in SOURCE_FILES:
             continue
         _copy_file(path, destination / relative, Path("webui") / relative)
         copied.append(destination / relative)
