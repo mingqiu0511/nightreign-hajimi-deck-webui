@@ -7,7 +7,7 @@
 [![SteamOS](https://img.shields.io/badge/Platform-SteamOS%20%2F%20Steam%20Deck-1a9fff?logo=steamdeck&logoColor=white)](https://store.steampowered.com/steamdeck)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![RPC Coverage](https://img.shields.io/badge/RPC%20Matrix-176%20Full%20%2B%2013%20Safe-d9b574)](./webui/COMPAT-MATRIX.md)
+[![RPC Coverage](https://img.shields.io/badge/RPC%20Matrix-181%20Full%20%2B%2013%20Safe-d9b574)](./webui/COMPAT-MATRIX.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 *不改动原版前端代码 · 纯掌机全手柄体验 · 零闭源资产分发 · 一键安装 / 体检 / 回滚*
@@ -47,7 +47,7 @@
 - **原版界面像素级承载**：在 Steam Deck 游戏模式（`1280×800`）下通过 Flatpak Google Chrome `--app` 全屏运行原版 `WebRoot`，零修改原版页面代码，完整保留首页、MOD、皮肤、联机、战绩、社区、公告、百科、赞助、日志、设置与更新等全部页面。
 - **纯掌机手柄交互引擎**：内置 `evdev -> SSE` 单源手柄通道与 2D 空间导航，支持联机房与聊天栏上下分栏隔离、两级房间卡聚焦、顶栏一键直达、掌机快捷菜单与自带取消回滚的屏幕虚拟键盘，底部 `32px` 暗黑羊皮金提示栏严格避让主界面与聊天输入框。
 - **常驻 `.NET 8` 隔离桥接**：直接复用玩家本地的原版 `NightreignModLauncher.Core` / `Infrastructure` 程序集，支持账号登录、战绩查看与同步、云存档核对、MOD 配置安全读写（强制守护 `sixp218` 存档后缀）、皮肤衣柜、Steam 好友房与 EasyTier LAN 兼容层；通过 `bwrap` 只读挂载隔离游戏与皮肤目录。
-- **安全与工程化交付**：本地服务严格绑定 `127.0.0.1`、代理禁用重定向防 SSRF、内置 58 项后端单元测试、300 条 RPC 兼容矩阵与一键体检工具 `doctor.py`，升级自动备份并生成 `restore.sh` 一键回滚。
+- **安全与工程化交付**：本地服务严格绑定 `127.0.0.1`、代理禁用重定向防 SSRF、内置 59 项后端单元测试、300 条 RPC 兼容矩阵与一键体检工具 `doctor.py`，升级自动备份并生成 `restore.sh` 一键回滚。
 
 ---
 
@@ -204,9 +204,9 @@ python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 
 | 分类 | 数量 | 说明 |
 | --- | ---: | --- |
-| **已完整实现** | **176** | Deck 本地实现或常驻 `.NET 8` Worker 调用原版服务 |
+| **已完整实现** | **181** | Deck 本地实现或常驻 `.NET 8` Worker 调用原版服务 |
 | **安全降级 / 只读** | **13** | 离线或条件型接口返回安全默认，不破坏界面或本地存档 |
-| **Windows 专属不适用** | **111** | Windows 文件选择器、桌面运维或后台运营接口 |
+| **Windows 专属不适用** | **106** | Windows 文件选择器、桌面运维或后台运营接口 |
 | **合计** | **300** | 详见 [webui/COMPAT-MATRIX.md](./webui/COMPAT-MATRIX.md) |
 
 更多文档：
@@ -223,7 +223,7 @@ python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 # 1. 编译 .NET 8 DeckWeb Worker（需指向本地原版 Launcher/App 目录）
 dotnet build webui/DeckWeb.csproj -c Release -p:Launcher=/path/to/Launcher/App
 
-# 2. 运行全量后端单元测试（58 项）
+# 2. 运行全量后端单元测试（59 项）
 python3 -m unittest -v webui/test_webui_backend.py
 
 # 3. Windows 开发机安全预览模式（不写游戏目录和真实存档）

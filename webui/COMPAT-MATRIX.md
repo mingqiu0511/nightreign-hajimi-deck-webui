@@ -6,9 +6,9 @@
 
 | 状态 | 数量 |
 | --- | ---: |
-| 已完整实现 | 176 |
+| 已完整实现 | 181 |
 | 安全降级/只读 | 13 |
-| Windows 专属不适用 | 111 |
+| Windows 专属不适用 | 106 |
 | 合计 | 300 |
 
 bridge.py 负责标准库 RPC、预览隔离、缓存与安全文件访问。DeckWeb.cs.in 负责 Linux Deck 上的常驻 .NET 服务调用。在线账号写操作仍需用户主动触发，离线预览不会发出请求。
@@ -293,13 +293,13 @@ bridge.py 负责标准库 RPC、预览隔离、缓存与安全文件访问。Dec
 | `skins.credits` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.netdisk` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.shop` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
-| `skins.redeem.start` | Windows 专属不适用 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | 桌面维护、选择器或运营接口，返回安全默认或明确不支持 |
-| `skins.redeem.status` | Windows 专属不适用 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | 桌面维护、选择器或运营接口，返回安全默认或明确不支持 |
-| `skins.redeem.cancel` | Windows 专属不适用 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | 桌面维护、选择器或运营接口，返回安全默认或明确不支持 |
+| `skins.redeem.start` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
+| `skins.redeem.status` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
+| `skins.redeem.cancel` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.library` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.library.check` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
-| `skins.get` | Windows 专属不适用 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | 桌面维护、选择器或运营接口，返回安全默认或明确不支持 |
-| `skins.hdSize` | Windows 专属不适用 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | 桌面维护、选择器或运营接口，返回安全默认或明确不支持 |
+| `skins.get` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
+| `skins.hdSize` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.launchCheck` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.portable.list` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |
 | `skins.portable.get` | 已完整实现 | `bridge.py` wardrobe/SkinWorker and `DeckWeb.cs.in` SkinService | Deck 本地实现或常驻 .NET 映射，预览保持隔离 |

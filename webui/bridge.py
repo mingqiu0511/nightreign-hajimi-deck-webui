@@ -202,6 +202,9 @@ SKIN_QUERIES = {
     "skins.list", "skins.library", "skins.library.check", "skins.user.list", "skins.portable.list",
     "skins.shop", "skins.art", "skins.motion", "skins.credits", "skins.netdisk",
 }
+ONLINE_SKIN_READS = {"skins.hdSize"}
+ONLINE_SKIN_WRITES = {"skins.get", "skins.portable.get", "skins.portable.remove"}
+REDEEM_COMMANDS = {"skins.redeem.start", "skins.redeem.status", "skins.redeem.cancel"}
 SOCIAL = ("account.", "lobby.", "records.", "sponsor.", "lan.", "special.", "deck.",
           "ratings.", "surveys.", "feedback.")
 ROOM_COMMANDS = {
@@ -225,7 +228,7 @@ CACHED = {
     "lobby.me", "lobby.hall.channels", "lobby.emotes", "lobby.mates", "sponsor.claims",
     "sponsor.picks", "storage.status", "saves.cloud.status",
 } | (SKIN_QUERIES - {"skins.library.check"})
-READS = CACHED | SKIN_QUERIES | {
+READS = CACHED | SKIN_QUERIES | ONLINE_SKIN_READS | {"skins.redeem.status", "skins.redeem.cancel"} | {
     "lobby.hall", "lobby.player", "lobby.feedbackPass",
     "lobby.room", "lobby.chat", "lan.components.check", "lan.relays.catalog", "lan.relays.load",
     "lobby.fixed", "lobby.blocks", "lobby.presence", "lobby.tags.mine", "records.list", "records.read",
@@ -281,6 +284,7 @@ class DeckWorker:
     """One private runtime and one ordered JSON-lines stream per vault generation."""
     startup_backoff = 0
     process_group = False
+    call_timeout = 65
 
     def __init__(self):
         self.process = self.directory = self.version = None
@@ -367,7 +371,7 @@ class DeckWorker:
                 proc = self.process
                 self.serial += 1
                 request = dict(id=self.serial, command=command, payload=payload)
-                timer = threading.Timer(65, self.kill, (proc,))
+                timer = threading.Timer(self.call_timeout, self.kill, (proc,))
                 timer.daemon = True
                 timer.start()
                 try:
@@ -477,6 +481,47 @@ class SkinWorker(DeckWorker):
         self.spawn(bridge, version, home, env, command)
 
 
+class RedeemWorker(DeckWorker):
+    """Online skin service with the staged wardrobe as its only writable data."""
+    startup_backoff = 5
+    process_group = True
+    call_timeout = 310
+
+    def __init__(self, slot):
+        super().__init__()
+        self.slot = Path(slot)
+
+    def generation(self, bridge):
+        return bridge.session_version(), str(self.slot), file_version(self.slot)
+
+    def start(self, bridge, version):
+        require(not bridge.preview and self.slot.is_dir() and not self.slot.is_symlink())
+        staged_skins = self.slot/"Skins"
+        require(staged_skins.is_dir() and not staged_skins.is_symlink())
+        self.directory = tempfile.TemporaryDirectory(prefix="hajimi-redeem-", dir=runtime_root())
+        home = Path(self.directory.name)
+        data = home/"Data"
+        (data/"Runtime/Native").mkdir(parents=True)
+        (data/"Skins").mkdir()
+        env = prepare_home(home, bridge.update.release())
+        lan_compat.bind_session(home, env, bridge.compat, bridge.deck.STEAM.parent)
+        records = bridge.deck.RECORDS
+        require(records.resolve() == records)
+        local = data/"Runtime/Native/DamageMeter"
+        local.mkdir(parents=True)
+        (local/"Records").symlink_to(records, target_is_directory=True)
+        command = ["/usr/bin/bwrap", "--die-with-parent", "--ro-bind", "/", "/",
+                   "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+                   "--bind", home, home,
+                   "--bind", staged_skins, data/"Skins",
+                   "--ro-bind", bridge.skins.NATIVE, data/"Runtime/Native",
+                   "--ro-bind", bridge.update.release(), data/"Runtime/release-version.json",
+                   "--chdir", home, ROOT/"dotnet/dotnet", bridge.extra, "--skins-online"]
+        # Deliberately keep the network namespace shared. The service must reach
+        # the original feed and account endpoints while its files stay staged.
+        self.spawn(bridge, version, home, env, command)
+
+
 class Bridge:
     def __init__(self, webroot, preview=False, emit=lambda *_: None, close=lambda: None):
         self.preview = preview or sys.platform != "linux"
@@ -520,6 +565,14 @@ class Bridge:
         self.cache_lock = threading.Lock()
         self.skin_worker = SkinWorker()
         weakref.finalize(self, self.skin_worker.stop)
+        self.redeem_lock = threading.RLock()
+        self.redeem_worker = None
+        self.redeem_stage = None
+        self.redeem_slot = None
+        self.redeem_previous = None
+        self.redeem_thread = None
+        self.redeem_state = self._redeem_idle()
+        weakref.finalize(self, self._stop_redeem)
         self.cache = {}
         self.epoch = 0
         self.inventory_cache = None
@@ -1641,9 +1694,166 @@ class Bridge:
         state.setdefault("importing", False)
         return state
 
+    @staticmethod
+    def _redeem_idle(message=""):
+        return dict(state="idle", bytesDone=0, bytesTotal=0, bytesPerSecond=0,
+                    message=message, skins=[])
+
+    @staticmethod
+    def _redeem_view(value):
+        value = value if isinstance(value, dict) else {}
+        view = dict(state=str(value.get("state", "idle")),
+                    bytesDone=value.get("bytesDone", 0),
+                    bytesTotal=value.get("bytesTotal", 0),
+                    bytesPerSecond=value.get("bytesPerSecond", 0),
+                    message=str(value.get("message", "")),
+                    skins=value.get("skins", []))
+        for key in ("bytesDone", "bytesTotal", "bytesPerSecond"):
+            if type(view[key]) is not int or view[key] < 0:
+                view[key] = 0
+        if not isinstance(view["skins"], list):
+            view["skins"] = []
+        return view
+
+    def _stop_redeem(self):
+        worker, stage = self.redeem_worker, self.redeem_stage
+        self.redeem_worker = self.redeem_stage = self.redeem_slot = None
+        self.redeem_previous = None
+        if worker:
+            worker.stop()
+        if stage:
+            stage.cleanup()
+
+    def _new_skin_stage(self):
+        base = self.skins.BASE
+        base.mkdir(mode=0o700, exist_ok=True)
+        previous = self.skins.active()
+        stage = tempfile.TemporaryDirectory(dir=base)
+        tmp = Path(stage.name)
+        slot = Path(tempfile.mkdtemp(dir=tmp, prefix="slot-"))
+        (slot/"Runtime/Native").mkdir(parents=True)
+        (slot/"Runtime/release-version.json").touch()
+        (slot/"previous").write_text(previous.name if previous else "base")
+        try:
+            if previous:
+                require(not any(x.is_symlink() for x in (previous/"Skins").rglob("*")))
+                subprocess.run(["/usr/bin/cp", "-a", "--reflink=auto", previous/"Skins", slot/"Skins"],
+                               capture_output=True, check=True)
+            else:
+                (slot/"Skins").mkdir()
+        except Exception:
+            stage.cleanup()
+            raise
+        return stage, tmp, slot, previous
+
+    def _commit_skin_stage(self, tmp, slot, previous):
+        self.skins.layers_for(slot)
+        require(not self.saves.running() and self.skins.active() == previous,
+                "游戏或皮肤配置已变化")
+        base = self.skins.BASE
+        require(not (base/slot.name).exists())
+        slot.rename(base/slot.name)
+        marker = Path(tmp)/"marker"
+        marker.write_text(slot.name)
+        os.replace(marker, base/"active")
+        self.invalidate(skins_only=True)
+        self.skin_worker.stop()
+
+    def _online_skin_call(self, c, p, slot):
+        worker = RedeemWorker(slot)
+        try:
+            return worker.call(self, c, p)
+        finally:
+            worker.stop()
+
+    def _redeem_finish(self, status, commit):
+        worker, stage, slot, previous = (self.redeem_worker, self.redeem_stage,
+                                          self.redeem_slot, self.redeem_previous)
+        try:
+            if commit:
+                self._commit_skin_stage(Path(stage.name), slot, previous)
+        except Exception:
+            status = dict(self._redeem_view(status), state="failed", message="皮肤下载完成但校验失败")
+        finally:
+            self.redeem_worker = self.redeem_stage = self.redeem_slot = None
+            self.redeem_previous = None
+            if worker:
+                worker.stop()
+            if stage:
+                stage.cleanup()
+        self.redeem_state = self._redeem_view(status)
+        return self.redeem_state
+
+    def _redeem_start(self, p):
+        require(not self.preview and self.extra.is_file(), "预览模式不连接在线皮肤服务")
+        require(self.phase == "idle" and not self.saves.running(), "请先退出游戏")
+        with self.redeem_lock:
+            if self.redeem_worker is not None:
+                return copy.deepcopy(self.redeem_state)
+            stage, tmp, slot, previous = self._new_skin_stage()
+            worker = RedeemWorker(slot)
+            self.redeem_stage, self.redeem_slot = stage, slot
+            self.redeem_previous, self.redeem_worker = previous, worker
+            self.redeem_state = self._redeem_idle("正在准备下载")
+
+            def run():
+                try:
+                    value = worker.call(self, "skins.redeem.start", p)
+                    with self.redeem_lock:
+                        if self.redeem_worker is worker:
+                            self.redeem_state = self._redeem_view(value)
+                except Exception:
+                    with self.redeem_lock:
+                        if self.redeem_worker is worker:
+                            self._redeem_finish(dict(self.redeem_state, state="failed",
+                                                     message="在线皮肤下载启动失败"), False)
+
+            self.redeem_thread = threading.Thread(target=run, name="hajimi-redeem", daemon=True)
+            self.redeem_thread.start()
+            return copy.deepcopy(self.redeem_state)
+
+    def _redeem_status(self):
+        with self.redeem_lock:
+            worker = self.redeem_worker
+            if worker is None:
+                return copy.deepcopy(self.redeem_state)
+            try:
+                status = self._redeem_view(worker.call(self, "skins.redeem.status", {}))
+            except Exception:
+                return self._redeem_finish(dict(self.redeem_state, state="failed",
+                                                message="在线皮肤下载状态不可用"), False)
+            self.redeem_state = status
+            state = status["state"].lower()
+            done = self.redeem_thread is not None and not self.redeem_thread.is_alive()
+            if state in {"failed", "error", "cancelled", "canceled"}:
+                return self._redeem_finish(status, False)
+            if done and state in {"idle", "done", "complete", "completed", "success", "succeeded"}:
+                return self._redeem_finish(status, True)
+            return copy.deepcopy(status)
+
+    def _redeem_cancel(self):
+        with self.redeem_lock:
+            worker = self.redeem_worker
+            if worker is None:
+                return copy.deepcopy(self.redeem_state)
+            try:
+                status = self._redeem_view(worker.call(self, "skins.redeem.cancel", {}))
+            except Exception:
+                status = dict(self.redeem_state, state="cancelled", message="已取消皮肤下载")
+            return self._redeem_finish(status, False)
+
     def wardrobe(self, c, p):
         if c in SKIN_QUERIES:
             return self.skin_query(c, p)
+        if c == "skins.hdSize":
+            if self.preview:
+                return dict(bytes=0, size=0, online=False, message="preview mode")
+            return self.native(c, p)
+        if c == "skins.get":
+            if self.preview:
+                return dict(ok=False, installed=False, skins=[], message="preview mode")
+            require(self.phase == "idle", "请先退出游戏")
+            return self.skin_operation(c, p)
         if c == "skins.launchCheck":
             if not self.preview:
                 slot = self.skins.active()
@@ -1651,7 +1861,15 @@ class Bridge:
                     self.skins.layers_for(slot)
             return dict(started=False, packs=[], status=dict(state="ready", message="", skins=[]))
         if c == "skins.redeem.status":
-            return dict(state="idle", bytesDone=0, bytesTotal=0, bytesPerSecond=0, message="", skins=[])
+            return self._redeem_status() if not self.preview else self._redeem_idle("preview mode")
+        if c == "skins.redeem.start":
+            if self.preview:
+                return self._redeem_idle("preview mode")
+            return self._redeem_start(p)
+        if c == "skins.redeem.cancel":
+            if self.preview:
+                return self._redeem_idle("preview mode")
+            return self._redeem_cancel()
         if c in ("dialog.pickSkin", "skins.dropped"):
             if self.preview:
                 return dict(path="")
@@ -1662,7 +1880,8 @@ class Bridge:
             return dict(path=choices[0].name)
         if c in ("skins.portable.get", "skins.portable.remove"):
             if not self.preview and self.extra.is_file():
-                return self.native(c, p)
+                require(self.phase == "idle", "请先退出游戏")
+                return self.skin_operation(c, p)
             return dict(ok=True, removed=False, installed=False, id=p.get("id", p.get("packageId", "")),
                         portable=[], message="preview mode")
         if c not in ("skins.setEnabled", "skins.install", "skins.importLicense", "skins.user.import",
@@ -2125,7 +2344,7 @@ class Bridge:
         if self.preview or not self.extra.is_file():
             unsupported("缺少掌机扩展，请先构建 webui/DeckWeb.csproj 并部署 webui/app")
         # The picker's looks and WIP artwork depend on the same wardrobe and account session.
-        if c in SKIN_QUERIES or c == "sponsor.picks":
+        if c in SKIN_QUERIES or c in ONLINE_SKIN_READS or c == "sponsor.picks":
             return self.skin_worker.call(self, c, p)
         if c.startswith(SOCIAL):
             if c == "records.read":
@@ -2206,7 +2425,7 @@ class Bridge:
                                capture_output=True, check=True)
             else:
                 (slot/"Skins").mkdir()
-            result = self.native(c, p, slot)
+            result = self._online_skin_call(c, p, slot) if c in ONLINE_SKIN_WRITES else self.native(c, p, slot)
             if c.endswith("inspect"):
                 result["path"] = Path(p["path"]).name
                 return result

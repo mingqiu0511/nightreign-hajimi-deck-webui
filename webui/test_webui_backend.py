@@ -1787,6 +1787,94 @@ for line in sys.stdin:
             (target / "app/NightreignModLauncher.Infrastructure.dll").read_bytes(),
             old_infrastructure)
 
+    def test_online_skin_download_preview_and_staged_commit(self):
+        from types import SimpleNamespace
+        from webui import bridge as bridge_module
+
+        before = sorted(self.root.rglob("*"))
+        with patch.object(self.server.bridge, "native", side_effect=AssertionError) as native:
+            hd = self.rpc("skins.hdSize", {})
+            self.assertEqual(hd["bytes"], 0)
+            self.assertFalse(self.rpc("skins.get", {"keys": ["demo"]})["installed"])
+            self.assertEqual(self.rpc("skins.redeem.start", {"code": "DEMO"})["state"], "idle")
+            self.assertEqual(self.rpc("skins.redeem.status", {})["state"], "idle")
+            self.assertEqual(self.rpc("skins.redeem.cancel", {})["state"], "idle")
+            native.assert_not_called()
+        self.assertEqual(before, sorted(self.root.rglob("*")))
+
+        bridge = self.deck_bridge()
+        bridge.extra = self.root / "DeckWeb.dll"
+        bridge.extra.write_bytes(b"dll")
+        base = self.root / "wardrobe"
+        bridge.skins = SimpleNamespace(
+            BASE=base,
+            NATIVE=self.root / "native",
+            active=lambda: (base / (base / "active").read_text().strip()) if (base / "active").is_file() else None,
+            layers_for=lambda slot: None,
+        )
+        bridge.saves = SimpleNamespace(running=lambda: False)
+
+        # Running game must block online skin downloads
+        bridge.phase = "running"
+        with self.assertRaises(CommandError):
+            bridge.handle_command("skins.get", {"keys": ["k1"]})
+        with self.assertRaises(CommandError):
+            bridge.handle_command("skins.redeem.start", {"code": "ABC"})
+        bridge.phase = "idle"
+
+        # Successful skins.get stages into slot and atomically switches active marker
+        seen_slots = []
+
+        def fake_online(cmd, payload, slot):
+            seen_slots.append((cmd, Path(slot)))
+            (Path(slot) / "Skins/downloaded.bin").write_bytes(b"skin")
+            return {"ok": True, "installed": True, "skins": ["k1"]}
+
+        with patch.object(bridge, "_online_skin_call", side_effect=fake_online):
+            res = bridge.handle_command("skins.get", {"keys": ["k1"]})
+        self.assertTrue(res["installed"])
+        self.assertEqual(seen_slots[0][0], "skins.get")
+        active_name = (base / "active").read_text().strip()
+        self.assertTrue((base / active_name / "Skins/downloaded.bin").is_file())
+
+        # Failed download must not switch active slot
+        def failing_online(cmd, payload, slot):
+            raise CommandError("COMMAND_FAILED", "network down")
+
+        with patch.object(bridge, "_online_skin_call", side_effect=failing_online):
+            with self.assertRaises(CommandError):
+                bridge.handle_command("skins.portable.get", {"model": 1001})
+        self.assertEqual((base / "active").read_text().strip(), active_name)
+
+        # Redeem cancel discards staged slot without switching active
+        class FakeRedeemWorker:
+            def __init__(self, slot):
+                self.slot = Path(slot)
+                self.stopped = False
+
+            def call(self, br, cmd, payload):
+                if cmd == "skins.redeem.start":
+                    return {"state": "downloading", "bytesDone": 10, "bytesTotal": 100,
+                            "bytesPerSecond": 5, "message": "downloading", "skins": []}
+                if cmd == "skins.redeem.cancel":
+                    return {"state": "cancelled", "bytesDone": 10, "bytesTotal": 100,
+                            "bytesPerSecond": 0, "message": "cancelled", "skins": []}
+                return {"state": "idle", "bytesDone": 0, "bytesTotal": 0,
+                        "bytesPerSecond": 0, "message": "", "skins": []}
+
+            def stop(self):
+                self.stopped = True
+
+        with patch.object(bridge_module, "RedeemWorker", FakeRedeemWorker), \
+             patch.object(bridge_module.subprocess, "run", side_effect=lambda cmd, **kw: shutil.copytree(cmd[3], cmd[4])):
+            started = bridge.handle_command("skins.redeem.start", {"code": "TEST"})
+            self.assertIn(started["state"], ("idle", "downloading"))
+            if bridge.redeem_thread:
+                bridge.redeem_thread.join(timeout=2)
+            cancelled = bridge.handle_command("skins.redeem.cancel", {})
+            self.assertEqual(cancelled["state"], "cancelled")
+        self.assertEqual((base / "active").read_text().strip(), active_name)
+
 
 if __name__ == "__main__":
     unittest.main()

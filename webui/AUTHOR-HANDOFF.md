@@ -37,7 +37,7 @@ python3 webui/doctor.py --probe-rpc
 
 ## 300 条 RPC 兼容矩阵统计
 
-矩阵由 `generate_compat_matrix.py` 从原版 `launcher.js` 的 O 枚举生成。当前统计为已完整实现 176 条，安全降级或只读 13 条，Windows 专属不适用 111 条，合计 300 条。账号好友、私信、站内信、大厅社交、皮肤管理以及评分问卷接口在预览路径使用内存模拟数据，实机路径通过常驻 `DeckWeb` worker 透传。
+矩阵由 `generate_compat_matrix.py` 从原版 `launcher.js` 的 O 枚举生成。当前统计为已完整实现 181 条，安全降级或只读 13 条，Windows 专属不适用 106 条，合计 300 条。账号好友、私信、站内信、大厅社交、皮肤下载与管理以及评分问卷接口在预览路径使用内存模拟数据，实机路径通过常驻 `DeckWeb` worker 或暂存槽位 `RedeemWorker` 透传。
 
 ## 评审与测试
 
@@ -54,4 +54,4 @@ python3 webui/doctor.py --probe-rpc
 - `DeckWeb.cs.in` now uses the reflected `SkinRedeemService` portable methods and the independent `RatingsService`, `SurveyService`, and `FeedbackTrackerService` types. `bridge.py` keeps ratings, surveys, and feedback on the resident social worker.
 - Ratings use the original service directly. Survey context/submit and feedback tracker use the original services when HTTPS endpoints are supplied through `HAJIMI_FEEDBACK_TRACKER_URL` and `HAJIMI_FEEDBACK_SUBMIT_URL`. Without those endpoints, the backend returns an explicit offline safe degradation.
 - `build_release.py` includes the safe top-level `Vault.cs` source, a release README, checksum verification with `--skip-verify`, launcher discovery fallbacks, shim preservation, executable permissions, both EasyTier checks, and a read-only doctor run. The archive normalizes ownership and permissions for SteamOS extraction.
-- Current matrix statistics are 176 complete, 13 safe degradation, and 111 Windows-only out of 300 commands. The three conditional social commands are counted as safe degradation.
+- Current matrix statistics are 181 complete, 13 safe degradation, and 106 Windows-only out of 300 commands (online skin download `skins.get`, `skins.hdSize`, and `skins.redeem.*` are wired through `RedeemWorker` with atomic `wardrobe/slot-*` commits).

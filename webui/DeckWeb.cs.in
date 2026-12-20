@@ -26,7 +26,8 @@ if (preview ? string.IsNullOrEmpty(home) || !Path.GetFileName(home).StartsWith("
 try {
     var paths = new DataPaths(Path.Combine(home,"Data"));
     var vault = Path.Combine(home, "account.enc");
-    var skinWorker = preview || command == "--skins";
+    var skinOnline = command == "--skins-online";
+    var skinWorker = preview || command == "--skins" || skinOnline;
     var worker = skinWorker || command == "--worker";
     var writer = Console.Out;
     Console.SetOut(TextWriter.Null);
@@ -63,9 +64,14 @@ try {
             // WardrobePanel/outfits must never be converted into packs here.
             if (method == "skins.list") return local.List();
             if (method == "skins.user.list") return local.UserList();
-            if (method is not ("skins.library" or "skins.library.check" or "skins.art"
+            var allowed = method is ("skins.library" or "skins.library.check" or "skins.art"
                 or "skins.motion" or "skins.portable.list" or "skins.shop"
-                or "skins.credits" or "skins.netdisk") && (preview || method != "sponsor.picks"))
+                or "skins.credits" or "skins.netdisk")
+                || (!preview && method is ("sponsor.picks" or "skins.hdSize"))
+                || (skinOnline && !preview && method is ("skins.get" or "skins.redeem.start"
+                    or "skins.redeem.status" or "skins.redeem.cancel"
+                    or "skins.portable.get" or "skins.portable.remove"));
+            if (!allowed)
                 throw new NotSupportedException();
             if (preview) {
                 if (method == "skins.portable.list") return await ordinary.ListOrdinaryAsync(token);
@@ -619,7 +625,9 @@ static class DeckRpc {
                 id = rpc["id"].GetValue<int>();
                 var command = rpc["command"].GetValue<string>();
                 var payload = rpc["payload"].AsObject();
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+                var limit = command is ("skins.get" or "skins.portable.get" or "skins.portable.remove" or "skins.redeem.start")
+                    ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(50);
+                using var deadline = new CancellationTokenSource(limit);
                 var data = await execute(command,payload,deadline.Token);
                 reply = JsonSerializer.Serialize(new { id, ok=true, data },json);
             } catch (Exception ex) {

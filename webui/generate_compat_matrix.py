@@ -28,6 +28,7 @@ profiles.switch launch.status launch.cancelPreparation launch.endGame launch.run
 launch.preflight launch.start records.list records.read skins.list skins.setEnabled skins.uninstall
 skins.importLicense skins.art skins.motion skins.credits skins.netdisk skins.shop skins.library
 skins.library.check skins.launchCheck skins.portable.list skins.portable.get skins.portable.remove
+skins.get skins.hdSize skins.redeem.start skins.redeem.status skins.redeem.cancel
 skins.user.list skins.user.inspect skins.user.rename skins.user.delete skins.user.import sponsor.claims
 sponsor.claim.submit sponsor.claim.withdraw sponsor.picks sponsor.pick account.status account.login
 account.logout account.syncRecords account.friends account.friends.add account.friends.act account.friends.invite
@@ -60,8 +61,8 @@ profiles.updateMode profiles.detachBundle profiles.cleanup profiles.cleanup.reti
 profiles.cleanup.restore mods.import mods.remove mods.recycleSource settings.setGamePath settings.autoDetect
 settings.dismissSetup dialog.pickImport dialog.pickGameExecutable logs.openDirectory logs.copy records.openDirectory
 records.unknownName skins.inspect
-skins.install skins.openFolder skins.dropped skins.redeem.start skins.redeem.status skins.redeem.cancel
-skins.get skins.hdSize account.register account.resetPassword account.redeem account.delete dialog.pickSkin
+skins.install skins.openFolder skins.dropped
+account.register account.resetPassword account.redeem account.delete dialog.pickSkin
 dialog.pickTheme themes.import themes.delete themes.openDirectory themes.create themes.save themes.setFile
 themes.export themes.dropped themes.title diagnostics.export saves.setExtension lan.alwaysLanLaunch
 lan.party.status lan.party.join lan.party.open lan.party.rejoin.cancel lan.components.repair special.status
