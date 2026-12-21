@@ -1536,33 +1536,87 @@ class Bridge:
                         elapsedSeconds=int(time.monotonic()-self.start_time) if self.phase != "idle" else 0,
                         canCancel=self.phase in ("preparing", "waiting-game"))
 
+    @staticmethod
+    def _scope(proc):
+        unit = getattr(proc, "hajimi_scope", None)
+        if isinstance(unit, str) and re.fullmatch(r"hajimi-perf-[0-9a-f]{32}\.scope", unit):
+            return unit
+
     def _stop_launch_processes(self):
+        # Called under gate. Never discover targets by basename, argv or a scope glob.
         proc = self.proc
+        unit = self._scope(proc)
+        note = getattr(proc, "hajimi_note_stop", None)
+        if callable(note):
+            note(self.cancel.is_set())
+        if unit and not self.preview and sys.platform == "linux":
+            try:
+                result = subprocess.run(["systemctl", "--user", "--no-block", "stop", unit],
+                                        timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if result.returncode == 0:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if not self.cancel.is_set():
+                return  # A failed watchdog stop must not orphan the game.
         if proc and proc.poll() is None:
             try:
                 proc.terminate()
             except OSError:
                 pass
-        if not self.preview and sys.platform == "linux":
+
+    def _scope_gone(self, proc):
+        unit = self._scope(proc)
+        if not unit:
+            return True
+        try:
+            state = subprocess.check_output(
+                ["systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", unit],
+                text=True, timeout=2, stderr=subprocess.DEVNULL)
+            return not state.strip()
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _me3_early_stalled(self, attempt_wall, stale_seconds=25):
+        folder = Path.home()/".local/share/me3/logs"/self.choice
+        previous = getattr(self, "previous_me3_logs", set())
+        if previous is None:
+            return False
+        try:
+            candidates = [f for f in folder.glob("*.log") if f not in previous
+                          if not f.is_symlink() and f.is_file() and f.stat().st_mtime >= attempt_wall]
+            if len(candidates) != 1:
+                return False
+            path, = candidates
+            before = path.stat()
+            if time.time() - before.st_mtime < stale_seconds or before.st_size > 256*1024:
+                return False
+            text = path.read_text("utf-8", "replace")
+            after = path.stat()
+        except OSError:
+            return False
+        return (before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size
+                and ("assets:wwise:" in text or "FileStep::STEP_Init" in text
+                     or "oversized_regulation_fix:" in text)
+                and "device_manager" not in text and "override=" not in text)
+
+    def _start_attempt(self, attempt):
+        # Caller holds self.lock. Cancellation can still interrupt the wait for social_lock.
+        with self.social_lock, self.gate:
+            require(not self.cancel.is_set(), "已取消启动")
+            if attempt > 1:
+                require(self.proc.poll() is not None and not self.saves.running(),
+                        "上次启动尚未结束")
+            folder = Path.home()/".local/share/me3/logs"/self.choice
             try:
-                scopes = subprocess.check_output(
-                    ["systemctl", "--user", "list-units", "--type=scope", "--state=running",
-                     "--no-legend", "--plain", "hajimi-perf-*.scope"],
-                    text=True, timeout=2, stderr=subprocess.DEVNULL,
-                ).splitlines()
-                for line in scopes:
-                    unit = line.split()[0] if line.split() else ""
-                    if unit.startswith("hajimi-perf-") and unit.endswith(".scope"):
-                        subprocess.run(["systemctl", "--user", "stop", unit],
-                                       timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError):
-                pass
-            for pattern in ("me3/bin/me3", "me3-launcher.exe", "ELDEN RING NIGHTREIGN/Game/nightreign.exe"):
-                try:
-                    subprocess.run(["pkill", "-TERM", "-f", pattern],
-                                   timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except (OSError, subprocess.SubprocessError):
-                    pass
+                self.previous_me3_logs = set(folder.glob("*.log"))
+            except OSError:
+                self.previous_me3_logs = None
+            self.attempt_wall = time.time()
+            self.attempt_start = time.monotonic()
+            self.proc = self.play()
+            self.phase = "waiting-game"
+            self.message = "等待游戏窗口" + (f"（第 {attempt} 次尝试）" if attempt > 1 else "")
 
     def launch(self, c, p):
         if c == "launch.preflight":
@@ -1586,9 +1640,10 @@ class Bridge:
             if self.preview and self.phase == "running":
                 self.finished(0, "预览结束")
                 return dict(message=self.message)
-            elif self.proc and self.proc.poll() is None:
-                self.cancel.set()
-                self._stop_launch_processes()
+            elif self.proc and self.phase in ("waiting-game", "running"):
+                with self.gate:
+                    self.cancel.set()
+                    self._stop_launch_processes()
                 return dict(message="已请求结束本次启动，请确认游戏已退出")
             elif not self.preview and self.saves.running():
                 unsupported("请在游戏内退出，无法确认外部进程归属")
@@ -1598,20 +1653,17 @@ class Bridge:
         require(self.phase == "idle", "游戏正在启动或运行")
         self.run_id = uuid.uuid4().hex
         self.started = now()
-        self.cancel.clear()
-        self.start_time = time.monotonic()
-        self.phase, self.message = "preparing", "正在核对配置和存档"
+        with self.gate:
+            self.cancel.clear()
+            self.start_time = time.monotonic()
+            self.phase, self.message = "preparing", "正在核对配置和存档"
         session = None
         try:
             if not self.preview:
                 if self.auto.enabled():
                     session = self.auto.before_play()
                     require(session and self.auto.ready(session[1]), "未确认云档一致，请先手动核对存档")
-                with self.gate:
-                    require(not self.cancel.is_set(), "已取消启动")
-                    with self.social_lock:
-                        self.proc = self.play()
-                    self.phase, self.message = "waiting-game", "等待游戏窗口"
+                self._start_attempt(1)
                 threading.Thread(target=self.monitor, args=(session,), daemon=True).start()
             else:
                 self.phase, self.message = "running", "模拟启动，未运行游戏"
@@ -1839,40 +1891,100 @@ class Bridge:
     def monitor(self, session):
         import deck_gamescope
         native = self.data/"Runtime/Native"
+        max_attempts = 1 if os.environ.get("HAJIMI_SINGLE_ATTEMPT") == "1" else 3
         seen = False
+        run_id = self.run_id
         try:
-            while self.proc.poll() is None or self.saves.running():
-                if not seen:
-                    window = deck_gamescope.attach(native)
-                    if window:
-                        seen = True
-                        self.phase, self.message = "running", "游戏运行中"
-                        self.emit("window.covered", dict(covered=True))
-                        self.emit("ingame.opened", {})
-                        self._toggle_launcher_window(False)
-                        deck_gamescope.resume_existing(window, native)
-                time.sleep(1)
-            code = self.proc.returncode
-            result = "游戏已退出" if code == 0 else "游戏异常退出"
+            for attempt in range(1, max_attempts+1):
+                proc = self.proc
+                stopped = False
+                while proc.poll() is None or self.saves.running():
+                    if not (seen or stopped or self.cancel.is_set()):
+                        window = deck_gamescope.attach(native)
+                        if window:
+                            with self.gate:
+                                if self.cancel.is_set():
+                                    continue
+                                seen = True
+                                self.phase, self.message = "running", "游戏运行中"
+                            self.emit("window.covered", dict(covered=True))
+                            self.emit("ingame.opened", {})
+                            self._toggle_launcher_window(False)
+                            deck_gamescope.resume_existing(window, native)
+                        elif (attempt < max_attempts and self._scope(proc)
+                              and time.monotonic() - self.attempt_start >= 45
+                              and self._me3_early_stalled(self.attempt_wall)):
+                            with self.gate:
+                                if not self.cancel.is_set() and proc.poll() is None:
+                                    stopped = True
+                                    self.message = "初始化停滞，等待本次启动结束"
+                                    self._stop_launch_processes()
+                            self.emit("run.changed", self.status())
+                    time.sleep(1)
+
+                # Both the wrapper and game must be gone. A long desktop session may
+                # never pass gamescope.attach(), so missing a window alone proves nothing.
+                code = proc.returncode
+                elapsed = time.monotonic() - self.attempt_start
+                if seen or self.cancel.is_set() or attempt == max_attempts:
+                    break
+                if not stopped and (elapsed >= 45 or not self._me3_early_stalled(self.attempt_wall, 0)):
+                    break
+                self.message = f"启动未出窗口，准备重试 ({attempt+1}/{max_attempts})"
+                self.emit("run.changed", self.status())
+                if self.cancel.wait(2) or not self._scope_gone(proc):
+                    break
+                with self.lock:
+                    if self.cancel.is_set() or self.saves.running():
+                        break
+                    if session:
+                        # Do not carry an unverified cloud baseline past a failed launch.
+                        fresh = self.auto.before_play() if self.auto.enabled() else None
+                        require(fresh and fresh[0] == session[0] and self.auto.ready(fresh[1])
+                                and all(fresh[1].get(k) == session[1].get(k)
+                                        for k in ("revision", "remoteRevision")), "同步条件已变化")
+                        session = fresh
+                    self._start_attempt(attempt+1)
+                self.emit("run.changed", self.status())
+
             with self.lock:
+                if self.cancel.is_set():
+                    result = "已取消启动或请求结束游戏"
+                elif not seen:
+                    result = "未确认游戏窗口，启动已结束"
+                else:
+                    result = "游戏已退出" if code == 0 else "游戏异常退出"
                 if session:
-                    if seen and not code and not self.cancel.is_set() and time.monotonic()-self.start_time >= 60:
+                    if (seen and code == 0 and not self.cancel.is_set() and elapsed >= 60
+                            and not self.saves.running()):
                         result = self.auto.finish(session)
                     else:
                         result += "，未自动同步"
-                self.finished(code, result)
+                self.finished(code, result, unconfirmed=not seen or self.cancel.is_set())
         except Exception:
+            # An observer/UI failure must not discard a still-live process handle.
+            while self.run_id == run_id and self.proc:
+                try:
+                    if self.proc.poll() is not None and not self.saves.running():
+                        break
+                except OSError:
+                    pass
+                time.sleep(1)
             with self.lock:
-                self.finished(-1, "游戏状态未确认，请手动核对存档")
+                if self.run_id == run_id and self.proc:
+                    self.finished(-1, "已取消启动" if self.cancel.is_set() else "游戏状态未确认，请手动核对存档")
 
-    def finished(self, code, message):
+    def finished(self, code, message, *, unconfirmed=False):
+        failed = unconfirmed or code != 0
         entry = dict(schemaVersion=1, id=self.run_id, profileId=self.choice, profileName=self.choice,
-                     startedAt=self.started, finishedAt=now(), result=message, failed=code != 0,
-                     exitCode=code, exitKind="normal" if not code else "error", mode="standard",
-                     diagnosticMode=False, command=[], sourceProfile="", runtimeProfile="", checks=[],
+                     startedAt=self.started, finishedAt=now(), result=message, failed=failed,
+                     exitCode=code, exitKind="error" if failed else "normal", mode="standard",
+                     diagnosticMode=bool(self.proc and getattr(self.proc, "hajimi_collector", None)),
+                     command=[], sourceProfile="", runtimeProfile="", checks=[],
                      durationSeconds=int(time.monotonic()-self.start_time), providerOutput="", me3Output="")
         self.logs.insert(0, entry)
-        self.proc, self.phase, self.message = None, "idle", message
+        with self.gate:
+            self.proc, self.phase, self.message = None, "idle", message
         self._toggle_launcher_window(True)
         self.emit("window.covered", dict(covered=False))
         self.emit("window.active", dict(active=True))

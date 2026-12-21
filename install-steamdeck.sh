@@ -133,10 +133,13 @@ for pyfile in "$PACKAGE_DIR"/*.py; do
     cp -p "$pyfile" "$TARGET/$(basename "$pyfile")"
 done
 [[ -f "$PACKAGE_DIR/wheel_delay.c" ]] && cp -p "$PACKAGE_DIR/wheel_delay.c" "$TARGET/wheel_delay.c"
+[[ -f "$PACKAGE_DIR/v24_stagger.c" ]] && cp -p "$PACKAGE_DIR/v24_stagger.c" "$TARGET/v24_stagger.c"
 if [[ -d "$PACKAGE_DIR/compat/delays" ]]; then
-    for dll in "$PACKAGE_DIR"/compat/delays/*_delay.dll; do
+    mkdir -p "$TARGET/compat/delays"
+    for dll in "$PACKAGE_DIR"/compat/delays/*.dll; do
         [[ -f "$dll" ]] || continue
         cp -p "$dll" "$TARGET/$(basename "$dll")"
+        cp -p "$dll" "$TARGET/compat/delays/$(basename "$dll")"
     done
 fi
 if [[ -d "$PACKAGE_DIR/app" ]]; then

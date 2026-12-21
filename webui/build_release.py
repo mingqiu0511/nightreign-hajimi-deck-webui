@@ -22,16 +22,16 @@ DECK_APP_FILES = ("Deck.dll", "Deck.deps.json", "Deck.runtimeconfig.json")
 SKIN_APP_FILES = ("DeckSkin.dll", "DeckSkin.deps.json", "DeckSkin.runtimeconfig.json")
 CORE_PY_FILES = (
     "autosync.py", "cloud.py", "deck.py", "deck_friends.py", "deck_gamescope.py",
-    "deck_performance.py", "deck_skins.py", "deck_update.py", "full_profile.py",
+    "deck_performance.py", "launch_diag.py", "deck_skins.py", "deck_update.py", "full_profile.py",
     "full_trials.py", "lowvram.py", "mmv_profile.py", "plugin_trials.py",
     "prepare_view.py", "relic_profile.py", "saves.py", "session_key.py",
 )
 CORE_EXTRA_SOURCES = (
-    "wheel_delay.c", "Deck.csproj", "Program.cs", "Cloud.cs", "Profile.cs",
+    "wheel_delay.c", "v24_stagger.c", "Deck.csproj", "Program.cs", "Cloud.cs", "Profile.cs",
     "SkinTool/DeckSkin.csproj", "SkinTool/Program.cs",
 )
 DELAY_DLL_FILES = (
-    "abyss_delay.dll", "drop_delay.dll", "wardrobe_delay.dll", "wheel_delay.dll",
+    "abyss_delay.dll", "drop_delay.dll", "wardrobe_delay.dll", "wheel_delay.dll", "v24_stagger.dll",
 )
 SOURCE_SUFFIXES = {".py", ".md", ".cs", ".in", ".csproj", ".sh", ".desktop", ".json", ".c"}
 SOURCE_FILES = {"VERSION"}
@@ -287,10 +287,13 @@ for pyfile in "$PACKAGE_DIR"/*.py; do
     cp -p "$pyfile" "$TARGET/$(basename "$pyfile")"
 done
 [[ -f "$PACKAGE_DIR/wheel_delay.c" ]] && cp -p "$PACKAGE_DIR/wheel_delay.c" "$TARGET/wheel_delay.c"
+[[ -f "$PACKAGE_DIR/v24_stagger.c" ]] && cp -p "$PACKAGE_DIR/v24_stagger.c" "$TARGET/v24_stagger.c"
 if [[ -d "$PACKAGE_DIR/compat/delays" ]]; then
-    for dll in "$PACKAGE_DIR"/compat/delays/*_delay.dll; do
+    mkdir -p "$TARGET/compat/delays"
+    for dll in "$PACKAGE_DIR"/compat/delays/*.dll; do
         [[ -f "$dll" ]] || continue
         cp -p "$dll" "$TARGET/$(basename "$dll")"
+        cp -p "$dll" "$TARGET/compat/delays/$(basename "$dll")"
     done
 fi
 if [[ -d "$PACKAGE_DIR/app" ]]; then

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Hajimi Deck launcher. The original account engine runs only on explicit commands."""
-import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -144,6 +144,74 @@ def play_command(choice='core'):
             'launch','-g','nightreign','--online=false','-p',selected_file(choice)]
 
 
+V24_STAGGER_DLL = 'v24_stagger.dll'
+V24_STAGGER_SHA256 = '0e2687f2916d4bd192483ce33ae6d8dfbc2d5410848c539b9036d49c852d5132'
+V24_STAGGER_TAIL = (
+    ('EldenNR-Abyss.dll', 2000),
+    ('WardrobePanel.dll', 18000),
+    ('custom_drop_fxrs.dll', 17000),
+    ('NightreignEmoteWheel.dll', 25000),
+)
+
+
+def _find_v24_stagger(root=ROOT):
+    for cand in (root / V24_STAGGER_DLL, root / 'compat/delays' / V24_STAGGER_DLL):
+        if cand.is_symlink() or not cand.is_file():
+            continue
+        if hashlib.sha256(cand.read_bytes()).hexdigest() == V24_STAGGER_SHA256:
+            return cand
+    return None
+
+
+def prepare_v24_stagger(full_text, run_root, env, root=ROOT):
+    if env.get('HAJIMI_V24_STAGGER', '1') == '0':
+        return None
+    helper = _find_v24_stagger(root)
+    if helper is None or run_root.is_symlink():
+        return None
+    cfg = tomllib.loads(full_text)
+    natives = cfg.get('natives') or []
+    early = [n for n in natives if n.get('load_early')]
+    late = [n for n in natives if not n.get('load_early')]
+    if len(early) != 7 or len(late) != 17:
+        return None
+    by_name = {Path(n['path']).name: n['path'] for n in late}
+    tail_names = {name for name, _ in V24_STAGGER_TAIL}
+    if not tail_names.issubset(by_name):
+        return None
+
+    head, *parts = full_text.split('[[natives]]')
+    kept = [p for p in parts if 'load_early = true' in p]
+    if len(kept) != 7:
+        return None
+    stagger_entry = '\npath = ' + json.dumps(str(helper.resolve()), ensure_ascii=False) + '\n'
+    profile_path = run_root / 'V24.me3'
+    if profile_path.is_symlink():
+        return None
+    profile_path.write_text('[[natives]]'.join([head, *kept, stagger_entry]), encoding='utf-8')
+
+    queue = []
+    first = True
+    for item in late:
+        name = Path(item['path']).name
+        if name in tail_names:
+            continue
+        delay = 6500 if first else 800
+        first = False
+        queue.append(f'{delay}|Z:' + str(item['path']).replace('/', '\\'))
+    for name, delay in V24_STAGGER_TAIL:
+        queue.append(f'{delay}|Z:' + str(by_name[name]).replace('/', '\\'))
+    list_path = run_root / 'v24-stagger.txt'
+    log_path = run_root / 'v24-stagger.log'
+    if list_path.is_symlink() or log_path.is_symlink():
+        return None
+    list_path.write_text('\n'.join(queue) + '\n', encoding='utf-8')
+    env['ELDENNR_V24_STAGGER_LIST'] = 'Z:' + str(list_path).replace('/', '\\')
+    env['ELDENNR_V24_STAGGER_LOG'] = 'Z:' + str(log_path).replace('/', '\\')
+    env.setdefault('HAJIMI_SERIAL_START', '0')
+    return profile_path
+
+
 def play(choice='V15', *, friends=False):
     import saves
     if choice not in ('V15','V22','V24'):
@@ -161,11 +229,9 @@ def play(choice='V15', *, friends=False):
         raise RuntimeError('方案校验未通过')
     import deck_performance
     cmd = play_command(choice)
-    if choice in ('V22','V24'):
-        import full_profile
-        cmd = full_profile.wrap(cmd, native_pad=choice=='V24')
     import deck_update, lowvram, deck_skins
     env=dict(os.environ,ELDENNR_UI_LANGUAGE='zh')
+    env.setdefault('PROTON_NO_NTSYNC','1')
     run_root=ROOT/'run-profile'
     if not run_root.is_symlink():
         run_root.mkdir(mode=0o700,exist_ok=True)
@@ -179,13 +245,21 @@ def play(choice='V15', *, friends=False):
         win_run_root='Z:'+str(run_root).replace('/','\\')
         env['ELDENNR_RUN_ROOT']=win_run_root
         env['ELDENNR_LAN_RUN_ROOT']=win_run_root
+        if choice=='V24':
+            stagger_profile = prepare_v24_stagger(PROFILE.read_text(), run_root, env)
+            if stagger_profile is not None:
+                cmd[-1] = stagger_profile
+    if choice in ('V22','V24'):
+        import full_profile
+        cmd = full_profile.wrap(cmd, native_pad=choice=='V24')
     if friends:
         import deck_friends
         deck_friends.check(choice)
         env=deck_friends.environment(env)
     cmd=deck_skins.wrap(cmd,env,choice)
     cmd = deck_performance.command(deck_update.wrap(lowvram.wrap(cmd)), saves.account().parent/'GraphicsConfig.xml', ROOT)
-    return subprocess.Popen(cmd,cwd=ROOT,env=env)
+    import launch_diag
+    return launch_diag.spawn(subprocess.Popen, cmd, ROOT, env)
 
 
 
@@ -289,6 +363,7 @@ def summary(text):
 
 
 if __name__=='__main__':
+    import fcntl
     os.umask(0o077)
     lock = (ROOT/'.deck.lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

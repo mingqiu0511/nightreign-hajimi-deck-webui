@@ -78,7 +78,10 @@ def read_mib(path, key):
 
 
 def scope_for(unit):
-    path = Path('/proc/self/cgroup').read_text().strip()
+    try:
+        path = Path('/proc/self/cgroup').read_text().strip()
+    except OSError:
+        return None
     if (not re.fullmatch(r'hajimi-perf-[a-f0-9]{32}\.scope', unit)
             or not path.startswith('0::/') or not path.endswith('/'+unit)):
         return None
@@ -91,7 +94,7 @@ def find_game(group):
         try:
             if (proc/'comm').read_text().strip().lower() == 'nightreign.exe':
                 return proc
-        except FileNotFoundError:
+        except OSError:
             continue
     return None
 
@@ -137,23 +140,28 @@ def warmup(child, unit, group):
 
 
 def startup_cpus(args, group):
-    # Default off under Proton 11 ntsync (1-core pinning causes ME3 init hangs);
-    # opt in explicitly via HAJIMI_SERIAL_START=1 if needed.
+    game_mode = (os.environ.get('XDG_CURRENT_DESKTOP') == 'gamescope'
+                 and os.environ.get('SteamGamepadUI') == '1')
     if (group is None or not args or Path(args[-1]).name not in ('V22.me3', 'V24.me3')
-            or os.environ.get('HAJIMI_SERIAL_START', '0') != '1'
+            or os.environ.get('HAJIMI_SERIAL_START', '1' if game_mode else '0') != '1'
             or Path(__file__).with_name('startup-cpu.off').exists()
             or not (group/'cgroup.threads').is_file()):
         return None
-    allowed = os.sched_getaffinity(0)
+    try:
+        allowed = os.sched_getaffinity(0)
+    except OSError:
+        return None
     return allowed if len(allowed) > 1 else None
 
 
-def game_cpus(proc, unit, old, new):
+def game_cpus(proc, unit, old, new, *, preserve=None):
     changed = 0
     try:
         for task in (proc/'task').iterdir():
             try:
                 tid = int(task.name)
+                if preserve is not None and tid in preserve:
+                    continue
                 if (os.sched_getaffinity(tid) == old
                         and (task/'cgroup').read_text().strip().endswith('/'+unit)):
                     os.sched_setaffinity(tid, new)
@@ -174,18 +182,37 @@ def start_child(args, unit, group):
     deadline = time.monotonic()+30
     proc = None
     while child.poll() is None and time.monotonic() < deadline:
-        proc = find_game(group)
+        try:
+            proc = find_game(group)
+        except OSError:
+            # The child already exists. Keep its wait/exit status even if the scope disappears.
+            print('Deck CPU scope unavailable', flush=True)
+            return child
         if proc:
             break
         time.sleep(.04)
     if not proc:
+        print('Deck CPU game not found', flush=True)
         return child
     start = time.monotonic()
     limited = {min(allowed)}
+    # Do not widen threads already pinned before our first change. Newly born
+    # threads can inherit the temporary mask and still need restoring.
+    preserve = set()
+    try:
+        for task in (proc/'task').iterdir():
+            try:
+                tid = int(task.name)
+                if os.sched_getaffinity(tid) == limited:
+                    preserve.add(tid)
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        return child
     count = 0
     try:
         while child.poll() is None and time.monotonic()-start < 14:
-            count += game_cpus(proc, unit, allowed, limited)
+            count += game_cpus(proc, unit, allowed, limited, preserve=preserve)
             if time.monotonic()-start > 2 and subprocess.run(
                     ['/usr/bin/xdotool','search','--all','--onlyvisible','--pid',proc.name,
                      '--class','^steam_app_2622380$'], stdout=subprocess.DEVNULL,
@@ -197,7 +224,7 @@ def start_child(args, unit, group):
     finally:
         restored = 0
         for _ in range(3):
-            restored += game_cpus(proc, unit, limited, allowed)
+            restored += game_cpus(proc, unit, limited, allowed, preserve=preserve)
             time.sleep(.08)
         print('Deck CPU startup', count, restored, round(time.monotonic()-start,1), flush=True)
     return child
@@ -206,7 +233,8 @@ def start_child(args, unit, group):
 def launch(unit, args):
     group = scope_for(unit)
     # PR_SET_THP_DISABLE is inherited by this process's children only.
-    thp_off = ctypes.CDLL(None).prctl(41,1,0,0,0) == 0
+    thp_off = (os.environ.get('HAJIMI_DISABLE_THP', '1') == '1'
+               and ctypes.CDLL(None).prctl(41,1,0,0,0) == 0)
     child = start_child(args, unit, group)
     try:
         count = warmup(child,unit,group)

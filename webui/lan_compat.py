@@ -293,9 +293,9 @@ def play(deck, choice, root, uid):
     game = deck.STEAM/"common/ELDEN RING NIGHTREIGN/Game"
     shim = (root/"ESL/lsteamclient.dll").is_file()
 
-    def spawn(cmd, *, cwd, env):
+    def spawn(cmd, *, cwd, env, **streams):
         child = launch_environment(root, env, uid, shim)
-        return subprocess.Popen(overlay_command(game, root, cmd, shim), cwd=cwd, env=child)
+        return subprocess.Popen(overlay_command(game, root, cmd, shim), cwd=cwd, env=child, **streams)
 
     private.subprocess = SimpleNamespace(Popen=spawn)
     return private.play(choice, friends=False)

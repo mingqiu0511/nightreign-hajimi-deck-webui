@@ -2294,6 +2294,162 @@ for line in sys.stdin:
         self.assertTrue(bridge.cancel.is_set())
         self.assertTrue(fake_proc.terminate.called)
 
+    def _monitor_fixture(self):
+        import time
+        env = patch.dict(os.environ, HAJIMI_SINGLE_ATTEMPT="0")
+        env.start()
+        self.addCleanup(env.stop)
+        b = self.deck_bridge()
+        b.emit = Mock()
+        b._toggle_launcher_window = Mock()
+        b.saves = Mock()
+        b.saves.running.return_value = False
+        b.auto = Mock()
+        b.run_id, b.started = "run", "start"
+        b.phase = "waiting-game"
+        b.attempt_wall = time.time()-10
+        b.start_time = b.attempt_start = time.monotonic()-10
+        b.proc = Mock(returncode=0, hajimi_scope=None)
+        b.proc.poll.return_value = 0
+        b.cancel.wait = Mock(return_value=False)
+        b.play = Mock()
+        b._me3_early_stalled = Mock(return_value=True)
+        return b
+
+    def test_launch_stop_exact_scope_only(self):
+        b = self._monitor_fixture()
+        unit = "hajimi-perf-" + "a"*32 + ".scope"
+        b.proc.hajimi_scope = unit
+        with patch.object(sys, "platform", "linux"), patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            b._stop_launch_processes()
+            self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "--no-block", "stop", unit])
+            b.proc.hajimi_scope = "hajimi-perf-*.scope"
+            b._stop_launch_processes()
+            run.assert_called_once()
+            b.proc.terminate.assert_not_called()
+
+    def test_launch_cancel_retry_gap(self):
+        b = self._monitor_fixture()
+        b.cancel.wait.side_effect = lambda _: b.launch("launch.endGame", {}) and True
+        b.monitor(("account", {}))
+        self.assertTrue(b.cancel.is_set())
+        b.play.assert_not_called()
+        b.auto.finish.assert_not_called()
+        self.assertTrue(b.logs[0]["failed"])
+        self.assertEqual(b.phase, "idle")
+
+    def test_launch_wait_old_wrapper_once(self):
+        b = self._monitor_fixture()
+        old = b.proc
+        old.hajimi_scope = "hajimi-perf-" + "b"*32 + ".scope"
+        old.poll.side_effect = [None, None, None, None, 1, 1]
+        b.attempt_start -= 50
+        b._scope_gone = Mock(return_value=True)
+        b._stop_launch_processes = Mock()
+        new = Mock(returncode=0, hajimi_scope=None)
+        new.poll.return_value = 0
+        b.play.return_value = new
+        with patch("deck_gamescope.attach", return_value=False), patch("time.sleep") as sleep:
+            b._me3_early_stalled.side_effect = [True, False]
+            b.monitor(None)
+        b._stop_launch_processes.assert_called_once()
+        self.assertEqual(sleep.call_count, 3)
+        b.play.assert_called_once()
+        b._scope_gone.assert_called_once_with(old)
+        self.assertTrue(b.logs[0]["failed"])
+
+    def test_launch_no_retry_long_or_ambiguous(self):
+        b = self._monitor_fixture()
+        b.attempt_start -= 120
+        b.monitor(None)
+        b.play.assert_not_called()
+        b = self._monitor_fixture()
+        b._scope_gone = Mock(return_value=False)
+        b.monitor(None)
+        b.play.assert_not_called()
+
+    def test_launch_single_attempt_and_budget(self):
+        b = self._monitor_fixture()
+        with patch.dict(os.environ, HAJIMI_SINGLE_ATTEMPT="1"):
+            b.monitor(None)
+        b.play.assert_not_called()
+        b = self._monitor_fixture()
+        b.play.return_value = b.proc
+        b.monitor(None)
+        self.assertEqual(b.play.call_count, 2)
+        self.assertEqual(b.cancel.wait.call_count, 2)
+        self.assertTrue(b.logs[0]["failed"])
+
+    def test_launch_changed_cloud_baseline(self):
+        b = self._monitor_fixture()
+        b.auto.before_play.return_value = ("account", {"revision":"b"})
+        b.monitor(("account", {"revision":"a"}))
+        b.play.assert_not_called()
+        b.auto.finish.assert_not_called()
+        self.assertTrue(b.logs[0]["failed"])
+
+    def test_launch_cancel_during_retry_recheck(self):
+        b = self._monitor_fixture()
+        session = ("account", {"revision":"a", "remoteRevision":"b"})
+        def recheck():
+            b.handle_command("launch.cancelPreparation", {})
+            return session
+        b.auto.before_play.side_effect = recheck
+        b.monitor(session)
+        self.assertTrue(b.cancel.is_set())
+        b.play.assert_not_called()
+        b.auto.finish.assert_not_called()
+
+    def test_launch_sync_only_after_confirmed_last_attempt(self):
+        for seconds in (5, 65):
+            b = self._monitor_fixture()
+            b.start_time -= 120
+            session = ("account", {"revision":"a", "remoteRevision":"b"})
+            b.auto.before_play.return_value = session
+            new = Mock(returncode=0, hajimi_scope=None)
+            new.poll.side_effect = [None, 0]
+            b.play.return_value = new
+            def window(_):
+                b.attempt_start -= seconds
+                return "123"
+            with patch("deck_gamescope.attach", side_effect=window), \
+                    patch("deck_gamescope.resume_existing"), patch("time.sleep"):
+                b.monitor(session)
+            b.play.assert_called_once()
+            self.assertFalse(b.logs[0]["failed"])
+            if seconds == 65:
+                b.auto.finish.assert_called_once_with(session)
+            else:
+                b.auto.finish.assert_not_called()
+
+    def test_me3_early_stalled_detection(self):
+        import time
+        bridge = self.deck_bridge()
+        log_dir = self.root / "fakehome" / ".local/share/me3/logs/V24"
+        log_dir.mkdir(parents=True)
+        stalled = log_dir / "2026-12-22_01-52-45.log"
+        stalled.write_text("INFO assets:wwise: applied asset override hook\n", encoding="utf-8")
+        old_time = time.time() - 35
+        os.utime(stalled, (old_time, old_time))
+        with patch.object(Path, "home", return_value=self.root / "fakehome"):
+            self.assertTrue(bridge._me3_early_stalled(old_time - 2, stale_seconds=25))
+            self.assertFalse(bridge._me3_early_stalled(old_time + 1))
+            bridge.previous_me3_logs = {stalled}
+            self.assertFalse(bridge._me3_early_stalled(old_time - 2))
+            bridge.previous_me3_logs.clear()
+            other = log_dir/"other.log"
+            other.write_text("assets:wwise:", encoding="utf-8")
+            os.utime(other, (old_time, old_time))
+            self.assertFalse(bridge._me3_early_stalled(old_time - 2))
+            os.utime(other, (old_time-10, old_time-10))
+            stalled.write_text("unknown", encoding="utf-8")
+            os.utime(stalled, (old_time, old_time))
+            self.assertFalse(bridge._me3_early_stalled(old_time - 2))
+            stalled.write_text("assets:wwise:\nINFO assets:file_step:hook:device_manager: ok\n", encoding="utf-8")
+            os.utime(stalled, (old_time, old_time))
+            self.assertFalse(bridge._me3_early_stalled(old_time - 2, stale_seconds=25))
+
 
 if __name__ == "__main__":
     unittest.main()
