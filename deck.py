@@ -151,6 +151,10 @@ V24_STAGGER_TAIL = (
     ('WardrobePanel.dll', 18000),
     ('custom_drop_fxrs.dll', 17000),
     ('NightreignEmoteWheel.dll', 25000),
+    # ChanceSetter installs a PAGE_GUARD hook on .text (0x140E7D000), which
+    # causes singletons.cpp (.text scanner in custom_drop_fxrs.dll) to crash
+    # if loaded earlier. Load ChanceSetter strictly last after all scanners finish.
+    ('ChanceSetter.dll', 3000),
 )
 
 
