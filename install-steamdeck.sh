@@ -368,12 +368,12 @@ for cand in [
 channel = str(rel_info.get("channel") or "stable")
 release_id = str(rel_info.get("releaseId") or "")
 content_ver = str(rel_info.get("contentVersion") or "")
-if channel == "preview" or release_id.startswith("2.8.2") or ui_ver.startswith("1.3."):
-    print(f"检测到原版基米包版本为 {release_id or '2.8.2 测试版'}（启动器 {ui_ver or '1.3.x'}），当前正式版掌机壳子仅兼容 2.8.1（启动器 1.2.9）。混装会导致「无法连接账号服务」和「启动条件未满足」，请换用 2.8.1 原版基米包后重试。")
+if channel == "preview" or release_id.startswith("2.8.2"):
+    print(f"检测到原版基米包版本为 {release_id or '2.8.2 测试版'}，当前正式版掌机壳子仅兼容 2.8.1 正式版内容。请换用 2.8.1 正式版原版基米包后重试。")
 elif content_ver and parse_ver(content_ver) and parse_ver(content_ver) < (2, 8, 1):
-    print(f"检测到原版基米包内容版本过旧：{content_ver}（要求 2.8.1 正式版）。使用旧版会导致账号组件崩溃且无法生成 V24.me3，请先下载或更新到 2.8.1 完整原版包后重试。")
-elif ui_ver and parse_ver(ui_ver) and parse_ver(ui_ver) < (1, 2, 9):
-    print(f"检测到原版启动器版本过旧：{ui_ver}（要求 >= 1.2.9，对应 2.8.1 正式版）。请换用 2.8.1 完整原版包后重试。")
+    print(f"检测到原版基米包内容版本过旧：{content_ver}（要求 2.8.1 正式版）。使用旧版会导致无法生成 V24.me3，请先下载或更新到 2.8.1 完整原版包后重试。")
+elif ui_ver and parse_ver(ui_ver) and parse_ver(ui_ver) < (1, 1, 9):
+    print(f"检测到原版启动器版本过旧：{ui_ver}（要求 >= 1.1.9，对应 2.8.1 正式版）。请换用 2.8.1 完整原版包后重试。")
 PY
 )"
 if [[ -n "$VERSION_CHECK_MSG" ]]; then
@@ -413,9 +413,9 @@ if data.startswith(b"MZ"):
     if idx >= 0 and idx + 20 <= len(data):
         ms, ls = struct.unpack_from("<II", data, idx + 8)
         ver = (ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF)
-        if ver[:3] < (1, 2, 9):
+        if ver[:3] < (1, 1, 9):
             vstr = ".".join(map(str, ver))
-            print(f"检测到原版核心组件 NightreignModLauncher.Infrastructure.dll 版本过旧（当前 {vstr}，要求 >= 1.2.9.0）。继续安装会导致账号、大厅与角色名全部报错，请换用 2.8.1 完整原版基米包后重试。")
+            print(f"检测到原版核心组件 NightreignModLauncher.Infrastructure.dll 版本过旧（当前 {vstr}，要求 >= 1.1.9.0）。请换用 2.8.1 完整原版基米包后重试。")
 PY
 )"
 if [[ -n "$DLL_VER_MSG" ]]; then

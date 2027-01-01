@@ -37,8 +37,8 @@ try {
     if (skinWorker) {
         // Keep the original SkinLibrary (including its last account check) alive.
         // Only the explicit queries below may reach the launcher's command dispatcher.
-        var http = new LauncherHttp();
-        if (preview) http.BlockUntilReset();
+        var http = Compat.CreateHttp();
+        if (preview) Compat.BlockHttp(http);
         var profiles = new ProfileService(paths);
         var runtime = new RuntimeManifestService(paths);
         var settings = new SettingsService(paths);
@@ -47,10 +47,12 @@ try {
         using var platform = new DeckPlatform(home);
         var lan = new OneClickLanService(paths,platform,home);
         var steam = new SpecialSteamService(paths,lan,platform,home);
-        using var lobby = new LobbyService(paths,lan,steam,new LanPartyService(paths,lan,()=>false),
-            new DeckGameClient(),steam:platform.ResolveSteamInstallation,identity:new LobbyIdentity(paths));
-        var app = new LauncherApplicationService(profiles,runtime,new ModLibraryService(paths,profiles),
-            settings,logs,launch,paths,lan,steam,lobby:lobby,http:http);
+        using var lobby = Compat.New<LobbyService>(
+            new object[] { paths, lan, steam, new LanPartyService(paths,lan,()=>false), new DeckGameClient() },
+            new Dictionary<string,object> { ["steam"] = (Func<SteamInstallation>)platform.ResolveSteamInstallation, ["identity"] = new LobbyIdentity(paths) });
+        var app = Compat.New<LauncherApplicationService>(
+            new object[] { profiles, runtime, new ModLibraryService(paths,profiles), settings, logs, launch, paths, lan, steam },
+            new Dictionary<string,object> { ["lobby"] = lobby, ["http"] = http });
         // The Windows inventory is read in place. No download bases or automatic drops.
         var local = new SkinService(preview
             ? new DataPaths(Environment.GetEnvironmentVariable("HAJIMI_PREVIEW_DATA")) : paths);
@@ -74,7 +76,7 @@ try {
             if (!allowed)
                 throw new NotSupportedException();
             if (preview) {
-                if (method == "skins.portable.list") return await ordinary.ListOrdinaryAsync(token);
+                if (method == "skins.portable.list") return await Compat.CallAsync(ordinary, "ListOrdinaryAsync", Array.Empty<object>(), token);
                 if (method == "skins.library.check") method = "skins.library";
             }
             // Keep skins.shop on LauncherApplicationService.AccountService. It
@@ -138,17 +140,17 @@ try {
             throw new ArgumentException("portable skin model is required");
         }
         output = command switch {
-            "skins.list" => skins.List(),
-            "skins.user.list" => skins.UserList(),
-            "skins.importLicense" => skins.ImportLicense(Str("path")),
-            "skins.inspect" => skins.Inspect(Str("path")),
-            "skins.uninstall" => skins.Uninstall(Str("packageId")),
-            "skins.user.rename" => skins.UserRename(Num("slot"),Str("name")),
-            "skins.user.delete" => skins.UserDelete(Num("slot")),
+            "skins.list" => Compat.CallSync(skins,"List"),
+            "skins.user.list" => Compat.CallSync(skins,"UserList"),
+            "skins.importLicense" => Compat.CallSync(skins,"ImportLicense",Str("path")),
+            "skins.inspect" => Compat.CallSync(skins,"Inspect",Str("path")),
+            "skins.uninstall" => Compat.CallSync(skins,"Uninstall",Str("packageId")),
+            "skins.user.rename" => Compat.CallSync(skins,"UserRename",Num("slot"),Str("name")),
+            "skins.user.delete" => Compat.CallSync(skins,"UserDelete",Num("slot")),
             "skins.portable.get" => await PortableGetAsync(redeem,PortableModel(),Flag("full"),ct),
             "skins.portable.remove" => await PortableRemoveAsync(redeem,PortableModel(),ct),
-            "skins.user.inspect" => skins.UserInspect(Str("path"),Str("game")),
-            "skins.user.import" => skins.UserImport(Str("path"),input["sets"].AsArray()
+            "skins.user.inspect" => Compat.CallSync(skins,"UserInspect",Str("path"),Str("game")),
+            "skins.user.import" => Compat.CallSync(skins,"UserImport",Str("path"),input["sets"].AsArray()
                 .Select(s=>(s["key"].GetValue<string>(),s["name"].GetValue<string>())).ToArray(),Str("game")),
             _ => throw new NotSupportedException()
         };
@@ -178,21 +180,30 @@ try {
         }
         var special = new SpecialSteamService(paths,lan,platform,home);
         var party = new LanPartyService(paths,lan,()=>platform.Playing);
-        using var lobby = new LobbyService(paths,lan,special,party,new DeckGameClient(platform),
-            steam:platform.ResolveSteamInstallation,identity:ids,activeSteam:()=>platform.SteamId);
+        using var lobby = Compat.New<LobbyService>(
+            new object[] { paths, lan, special, party, new DeckGameClient(platform) },
+            new Dictionary<string,object> {
+                ["steam"] = (Func<SteamInstallation>)platform.ResolveSteamInstallation,
+                ["identity"] = ids,
+                ["activeSteam"] = (Func<string>)(()=>platform.SteamId)
+            });
         Func<SkinService> wardrobe = () => new SkinService(paths);
         var redeem = new SkinRedeemService(new UpdateFeedService(paths,new QuickUpdateService(paths)),wardrobe,f=>f());
         using var account = new AccountService(paths,lobby,redeem,wardrobe);
-        var socialHttp = new LauncherHttp();
-        var socialHandler = socialHttp.Handler(()=>new SocketsHttpHandler());
-        using var socialClient = new LobbyClient(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
-            LobbyClient.DefaultBase,socialHandler) { Release = () => lobby.ReleaseId };
+        var socialHttp = Compat.CreateHttp();
+        var socialHandler = Compat.CreateHttpHandler(socialHttp);
+        using var socialClient = Compat.New<LobbyClient>(
+            new object[] { (Func<string>)(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? ""),
+                           LobbyClient.DefaultBase, socialHandler });
+        socialClient.Release = () => lobby.ReleaseId;
         var ratings = new RatingsService(paths,socialClient);
         var feedbackSettings = FeedbackSettingsFromEnvironment();
-        var surveys = new SurveyService(paths,socialHandler,()=>feedbackSettings,
-            ()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
-            ()=>ReleaseIdentity.Read(Path.GetDirectoryName(paths.Root) ?? paths.Root));
-        var feedbackTracker = new FeedbackTrackerService(paths,socialHandler,()=>feedbackSettings);
+        var surveys = Compat.New<SurveyService>(
+            new object[] { paths, socialHandler, (Func<FeedbackServiceSettings>)(()=>feedbackSettings),
+                           (Func<string>)(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? ""),
+                           (Func<ReleaseIdentity>)(()=>ReleaseIdentity.Read(Path.GetDirectoryName(paths.Root) ?? paths.Root)) });
+        var feedbackTracker = Compat.New<FeedbackTrackerService>(
+            new object[] { paths, socialHandler, (Func<FeedbackServiceSettings>)(()=>feedbackSettings) });
         var records = new BattleRecordsService(paths);
         var saveFiles = new SaveFileService(paths,Path.Combine(home,"save"),()=>false,
             Path.Combine(home,"coop.ini"),()=>Str("account"));
@@ -305,7 +316,7 @@ try {
                 "deck.launchMode" => new { lan=special.IsDirect, steamId=special.IsDirect ?
                     (await special.GetStatusAsync(ct)).SteamId : "" },
                 "lobby.hall" => await lobby.HallAsync(Read<LobbyChatRequest>(),ct),
-                "lobby.hall.channels" => await lobby.HallChannelsAsync(ct),
+                "lobby.hall.channels" => await Compat.CallAsync(lobby,"HallChannelsAsync",Array.Empty<object>(),ct),
                 "lobby.hall.send" => await lobby.HallSendAsync(Read<LobbyHallSendRequest>(),ct),
                 "lobby.tags" => await lobby.TagsAsync(Read<LobbyTagsRequest>(),ct),
                 "lobby.tags.set" => await ServiceCall(lobby,"SetTagsAsync",input,json,ct),
@@ -400,11 +411,11 @@ static async Task<object> ServiceCallAny(object service,JsonObject payload,
 }
 
 static async Task<object> PortableGetAsync(SkinRedeemService service,int model,bool full,CancellationToken ct) {
-    return await service.InstallOrdinaryAsync(model,ct);
+    return await Compat.CallAsyncRequired(service,"InstallOrdinaryAsync",model,ct);
 }
 
 static async Task<object> PortableRemoveAsync(SkinRedeemService service,int model,CancellationToken ct) {
-    return await service.UninstallOrdinaryAsync(model,ct);
+    return await Compat.CallAsyncRequired(service,"UninstallOrdinaryAsync",model,ct);
 }
 
 static FeedbackServiceSettings FeedbackSettingsFromEnvironment() => new(
@@ -427,8 +438,13 @@ static object FeedbackConfig(FeedbackServiceSettings settings) => new {
     formUrl=settings.FormUrl, pageUrl=settings.PageUrl, relayUrl=settings.RelayUrl };
 
 static object RelayShares() {
-    LanRelayLoad.Want();
-    return LanRelayLoad.Shares(LanConfiguration.Relays);
+    var t = typeof(LanConfiguration).Assembly.GetType("NightreignModLauncher.Infrastructure.Services.LanRelayLoad")
+         ?? typeof(LanConfiguration).Assembly.GetType("NightreignModLauncher.Infrastructure.LanRelayLoad");
+    var want = t?.GetMethod("Want", BindingFlags.Public | BindingFlags.Static);
+    var shares = t?.GetMethod("Shares", BindingFlags.Public | BindingFlags.Static);
+    if (want is null || shares is null) return new Dictionary<string,object>();
+    want.Invoke(null, null);
+    return shares.Invoke(null, new object[] { LanConfiguration.Relays }) ?? new Dictionary<string,object>();
 }
 
 static object LocalPluginConfig(DataPaths paths,string key,string entry,JsonObject cfg,bool save) {
@@ -500,7 +516,7 @@ static bool ParentIsLink(string path,string root) {
 }
 
 // Registry operations and Steam restarts are never appropriate on SteamOS.
-sealed class DeckPlatform(string home) : ISpecialSteamPlatform, ILanProcessHost, IDisposable {
+class DeckPlatform(string home) : ISpecialSteamPlatform, ILanProcessHost, IDisposable {
     readonly string compat = Environment.GetEnvironmentVariable("HAJIMI_COMPAT");
     public string SteamId => Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "";
     public bool Playing {
@@ -546,7 +562,7 @@ sealed class DeckPlatform(string home) : ISpecialSteamPlatform, ILanProcessHost,
     public bool IsSameProcess(LanProcessIdentity id) =>
         worker is { HasExited:false } && Identity(worker)==id;
     public LanProcessIdentity StartElevatedWorker(string path,IReadOnlyList<string> args) => StartWorker(path,args);
-    public LanProcessIdentity StartWorker(string path,IReadOnlyList<string> args) {
+    public virtual LanProcessIdentity StartWorker(string path,IReadOnlyList<string> args) {
         // The launcher supplies a session token, loopback RPC port and parent identity.
         // Never execute its Windows path, forward elevation requests or invoke a shell.
         if (args.Count!=6 || args[0]!="--lan-worker" || !Guid.TryParseExact(args[1],"N",out _)
@@ -604,12 +620,16 @@ sealed class DeckPlatform(string home) : ISpecialSteamPlatform, ILanProcessHost,
     }
 }
 
-sealed class DeckGameClient(DeckPlatform platform=null) : ILanGameClient {
+class DeckGameClient(DeckPlatform platform=null) : ILanGameClient {
     public Task<LanGameState> ReadAsync(CancellationToken ct) =>
         Task.FromResult(new LanGameState { GameRunning=platform?.Playing==true });
     public Task<LanGameState> JoinAsync(LanGameState local, LanGameState remote, CancellationToken ct)
         => throw new NotSupportedException();
     public Task<LanGameState> OpenRoomAsync(LanGameState local, CancellationToken ct)
+        => throw new NotSupportedException();
+    public virtual Task<LanGameState> SetCheatGuardAsync(LanGameState expectedLocal, bool enabled, CancellationToken ct)
+        => throw new NotSupportedException();
+    public virtual Task<LanGameState> SetSteamRoomAsync(LanGameState expectedLocal, bool open, CancellationToken ct)
         => throw new NotSupportedException();
 }
 
@@ -637,5 +657,103 @@ static class DeckRpc {
             writer.WriteLine(reply);
             writer.Flush();
         }
+    }
+}
+
+static class Compat {
+    static readonly Assembly Infra = typeof(DataPaths).Assembly;
+
+    public static object CreateHttp() {
+        var t = Infra.GetType("NightreignModLauncher.Infrastructure.Services.LauncherHttp");
+        return t is null ? null : Activator.CreateInstance(t);
+    }
+
+    public static void BlockHttp(object http) {
+        http?.GetType().GetMethod("BlockUntilReset", BindingFlags.Public | BindingFlags.Instance)?.Invoke(http, null);
+    }
+
+    public static HttpMessageHandler CreateHttpHandler(object http) {
+        var method = http?.GetType().GetMethod("Handler", BindingFlags.Public | BindingFlags.Instance);
+        if (method is not null) {
+            var res = method.Invoke(http, new object[] { (Func<HttpMessageHandler>)(() => new SocketsHttpHandler()) });
+            if (res is HttpMessageHandler h) return h;
+        }
+        return new SocketsHttpHandler();
+    }
+
+    public static T New<T>(object[] positional, Dictionary<string,object> named = null) {
+        Exception last = null;
+        foreach (var ctor in typeof(T).GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+                                      .OrderByDescending(c => c.GetParameters().Length)) {
+            var ps = ctor.GetParameters();
+            var args = new object[ps.Length];
+            bool ok = true;
+            for (int i = 0; i < ps.Length; i++) {
+                var p = ps[i];
+                if (i < positional.Length && Matches(p.ParameterType, positional[i])) {
+                    args[i] = positional[i];
+                } else if (named is not null && named.TryGetValue(p.Name ?? "", out var nv) && Matches(p.ParameterType, nv)) {
+                    args[i] = nv;
+                } else if (p.HasDefaultValue) {
+                    args[i] = p.DefaultValue;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            try { return (T)ctor.Invoke(args); }
+            catch (TargetInvocationException ex) { last = ex.InnerException ?? ex; }
+            catch (Exception ex) { last = ex; }
+        }
+        throw last ?? new MissingMethodException(typeof(T).FullName, ".ctor");
+    }
+
+    static bool Matches(Type expected, object value) {
+        if (value is null) return !expected.IsValueType || Nullable.GetUnderlyingType(expected) is not null;
+        return expected.IsInstanceOfType(value);
+    }
+
+    public static object CallSync(object target, string name, params object[] args) {
+        var m = target?.GetType().GetMethod(name, BindingFlags.Public | BindingFlags.Instance);
+        if (m is null) throw new NotSupportedException();
+        var ps = m.GetParameters();
+        var call = new object[ps.Length];
+        for (int i = 0; i < ps.Length; i++) {
+            if (i < args.Length) call[i] = args[i];
+            else if (ps[i].HasDefaultValue) call[i] = ps[i].DefaultValue;
+            else throw new NotSupportedException();
+        }
+        try { return m.Invoke(target, call); }
+        catch (TargetInvocationException ex) { throw ex.InnerException ?? ex; }
+    }
+
+    public static async Task<object> CallAsync(object target, string name, object fallback, params object[] args) {
+        if (target is null) return fallback;
+        var m = target.GetType().GetMethod(name, BindingFlags.Public | BindingFlags.Instance);
+        if (m is null) return fallback;
+        return await InvokeAsync(target, m, args);
+    }
+
+    public static async Task<object> CallAsyncRequired(object target, string name, params object[] args) {
+        var m = target?.GetType().GetMethod(name, BindingFlags.Public | BindingFlags.Instance);
+        if (m is null) throw new NotSupportedException();
+        return await InvokeAsync(target, m, args);
+    }
+
+    static async Task<object> InvokeAsync(object target, MethodInfo m, object[] args) {
+        var ps = m.GetParameters();
+        var call = new object[ps.Length];
+        for (int i = 0; i < ps.Length; i++) {
+            if (i < args.Length) call[i] = args[i];
+            else if (ps[i].HasDefaultValue) call[i] = ps[i].DefaultValue;
+            else throw new NotSupportedException();
+        }
+        var res = m.Invoke(target, call);
+        if (res is Task task) {
+            await task.ConfigureAwait(false);
+            return task.GetType().GetProperty("Result", BindingFlags.Public | BindingFlags.Instance)?.GetValue(task);
+        }
+        return res;
     }
 }
