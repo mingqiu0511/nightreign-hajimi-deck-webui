@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# HajimiDeck WebUI 一键在线引导安装脚本
+# HajimiDeck WebUI 一键在线引导安装脚本（国内加速源优先 + 官方 GitHub 兜底）
 # 用法（在 Steam Deck 桌面模式 Konsole 粘贴运行）：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/mingqiu0511/nightreign-hajimi-deck-webui/main/setup.sh)
+#   bash <(curl -fsSL https://cdn.jsdelivr.net/gh/mingqiu0511/nightreign-hajimi-deck-webui@main/setup.sh)
 
 REPO="mingqiu0511/nightreign-hajimi-deck-webui"
 ASSET_URL="https://github.com/${REPO}/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz"
@@ -20,17 +20,43 @@ printf '\n====================================================\n'
 printf '   黑夜君临 · HajimiDeck WebUI 一键在线安装引导\n'
 printf '====================================================\n\n'
 
+MIRROR_PREFIXES=(
+    "https://edgeone.gh-proxy.com/"
+    "https://hk.gh-proxy.com/"
+    "https://gh-proxy.org/"
+    ""
+)
+
 download_release() {
-    curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 240 "$ASSET_URL" -o "$TMP_ARCHIVE"
+    local prefix url label
+    for prefix in "${MIRROR_PREFIXES[@]}"; do
+        url="${prefix}${ASSET_URL}"
+        if [[ -n "$prefix" ]]; then
+            label="国内加速源 (${prefix#https://})"
+            label="${label%/}"
+        else
+            label="GitHub 官方源"
+        fi
+        echo "[信息] 正在尝试通过 ${label} 下载最新版 HajimiDeck WebUI..."
+        rm -f "$TMP_ARCHIVE"
+        if curl -fL --connect-timeout 12 --max-time 120 --speed-limit 20480 --speed-time 20 "$url" -o "$TMP_ARCHIVE"; then
+            if tar -tzf "$TMP_ARCHIVE" >/dev/null 2>&1; then
+                echo "[完成] 发行包下载完成（来源：${label}）"
+                return 0
+            fi
+            echo "[注意] ${label} 返回的文件校验失败，切换下一个源..." >&2
+        else
+            echo "[注意] ${label} 下载失败或过慢，切换下一个源..." >&2
+        fi
+    done
+    return 1
 }
 
 while true; do
-    echo "[信息] 正在从 GitHub 下载最新版 HajimiDeck WebUI 发行包..."
     if download_release; then
-        echo "[完成] 发行包下载完成：$TMP_ARCHIVE"
         break
     fi
-    echo "[注意] 下载失败（可能是直连 GitHub 超时）。" >&2
+    echo "[注意] 所有下载源均失败，请检查网络连接。" >&2
     if [[ "$INTERACTIVE" -eq 0 ]]; then
         exit 1
     fi

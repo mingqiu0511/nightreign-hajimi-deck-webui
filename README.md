@@ -116,11 +116,11 @@ flowchart LR
 2. 打开下载目录，直接**双击** `Install-HajimiDeck.desktop`（显示名称为 **一键安装 HajimiDeck WebUI**）。
 3. 首次双击时 SteamOS/KDE 会弹出安全确认提示，点**「继续 / Continue」**即可自动弹出终端进入中文安装向导，按提示一路回车完成（装完后按回车关闭窗口）。
 
-**方法 B：在 Konsole 终端粘贴 1 句命令**
+**方法 B：在 Konsole 终端粘贴 1 句命令（国内直连加速）**
 在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/mingqiu0511/nightreign-hajimi-deck-webui/main/setup.sh)
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/mingqiu0511/nightreign-hajimi-deck-webui@main/setup.sh)
 ```
 
 > 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，双击里面的 `Install-HajimiDeck.desktop` 或在终端运行 `./install-steamdeck.sh`（自动化/静默调用可加 `-y` / `--non-interactive`）。

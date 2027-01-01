@@ -563,14 +563,42 @@ install_dotnet_once() {
 install_me3_once() {
     local archive
     archive="$(mktemp)"
-    local success=0
-    if curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 180 "https://github.com/garyttierney/me3/releases/download/v0.13.0/me3-linux-amd64.tar.gz" -o "$archive"; then
-        mkdir -p "$TARGET/me3"
-        if tar -xzf "$archive" -C "$TARGET/me3" && [[ -f "$TARGET/me3/bin/me3" ]]; then
-            chmod +x "$TARGET/me3/bin/me3"
-            success=1
+    local me3_url="https://github.com/garyttierney/me3/releases/download/v0.13.0/me3-linux-amd64.tar.gz"
+    local me3_sha256="f31579deebf75b4702059694b664bdd8917c4773ab0c266715ca8f92e1e93fc1"
+    local -a prefixes=(
+        "https://edgeone.gh-proxy.com/"
+        "https://hk.gh-proxy.com/"
+        "https://gh-proxy.org/"
+        ""
+    )
+    local prefix url label actual success=0
+    for prefix in "${prefixes[@]}"; do
+        url="${prefix}${me3_url}"
+        if [[ -n "$prefix" ]]; then
+            label="国内加速源 (${prefix#https://})"
+            label="${label%/}"
+        else
+            label="GitHub 官方源"
         fi
-    fi
+        info "正在通过 ${label} 下载 ME3 v0.13.0..."
+        if curl -fL --connect-timeout 12 --max-time 120 --speed-limit 20480 --speed-time 20 "$url" -o "$archive"; then
+            if command -v sha256sum >/dev/null 2>&1; then
+                actual="$(sha256sum "$archive" | awk '{print $1}')"
+                if [[ "$actual" != "$me3_sha256" ]]; then
+                    warn "${label} 下载的 ME3 校验不匹配，自动切换下一个源..."
+                    continue
+                fi
+            fi
+            mkdir -p "$TARGET/me3"
+            if tar -xzf "$archive" -C "$TARGET/me3" && [[ -f "$TARGET/me3/bin/me3" ]]; then
+                chmod +x "$TARGET/me3/bin/me3"
+                success=1
+                break
+            fi
+        else
+            warn "${label} 下载超时或过慢，自动切换下一个源..."
+        fi
+    done
     rm -f "$archive"
     [[ "$success" -eq 1 ]]
 }
@@ -627,9 +655,11 @@ if [[ -f "$TARGET/profile-v1.json" && -d "$TARGET/Data" ]]; then
         if [[ -x "$TARGET/me3/bin/me3" && -f "$TARGET/deck.py" ]]; then
             python3 "$TARGET/deck.py" --prepare || warn "基础 ME3 配置未自动生成，可稍后运行 python3 ~/HajimiDeck/deck.py --prepare"
         fi
-        [[ -f "$TARGET/mmv_profile.py" ]] && python3 "$TARGET/mmv_profile.py" --prepare || true
-        [[ -f "$TARGET/relic_profile.py" ]] && python3 "$TARGET/relic_profile.py" --prepare || true
-        [[ -f "$TARGET/full_profile.py" ]] && python3 "$TARGET/full_profile.py" --prepare || warn "V24 延迟配置未自动生成（需游戏 Proton 前缀已初始化），可稍后运行 python3 ~/HajimiDeck/full_profile.py --prepare"
+        if [[ -f "$TARGET/hajimi.me3" ]]; then
+            [[ -f "$TARGET/mmv_profile.py" ]] && python3 "$TARGET/mmv_profile.py" --prepare || true
+            [[ -f "$TARGET/relic_profile.py" ]] && python3 "$TARGET/relic_profile.py" --prepare || true
+            [[ -f "$TARGET/full_profile.py" ]] && python3 "$TARGET/full_profile.py" --prepare || warn "V24 延迟配置未自动生成（需游戏 Proton 前缀已初始化），可稍后运行 python3 ~/HajimiDeck/full_profile.py --prepare"
+        fi
     )
 fi
 
