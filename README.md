@@ -116,26 +116,21 @@ flowchart LR
    flatpak install -y flathub com.google.Chrome
    ```
 
-#### 第 2 步：一条命令下载并安装
-在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行：
+#### 第 2 步：一条命令进入一键交互式安装向导
+在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行（自动拉取最新发行包、宽搜原版基米包路径、校验版本、补齐 Chrome / `.NET 8` / `ME3` 并在网络超时时支持重试或临时代理）：
 
 ```bash
-curl -L -o /tmp/HajimiDeck-WebUI-Release.tar.gz \
-  https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/latest/download/HajimiDeck-WebUI-Release.tar.gz \
-  && rm -rf /tmp/HajimiDeck-WebUI-Release \
-  && tar -xzf /tmp/HajimiDeck-WebUI-Release.tar.gz -C /tmp \
-  && cd /tmp/HajimiDeck-WebUI-Release \
-  && ./install-steamdeck.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/mingqiu0511/nightreign-hajimi-deck-webui/main/setup.sh)
 ```
 
-> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`。
+> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`（终端直接运行会自动进入中文交互向导；自动化/静默调用可加 `-y` / `--non-interactive`）。
 
 安装脚本会自动完成（支持全新 Steam Deck 一键冷装与旧版原地升级）：
 1. 校验 `SHA256SUMS.txt` 文件完整性（跳过校验可加 `--skip-verify`，离线跳过运行时下载可加 `--skip-runtime`）；
-2. 自动探测原版 `WebRoot`、`Data/`、`LauncherMaintenance/update-feed.json` 与两个原版 DLL（冷装自动复制 `Data/` 并提取 `feed-public.der`，原地升级自动复用已有数据与新版 DLL）；
+2. 自动宽搜原版基米包（覆盖 `~/HajimiMod`、桌面、下载目录与 SD 卡），没找到时支持**直接把文件夹拖进终端**或弹出 **KDE 图形文件夹选择框**，并提前拦截不兼容的 2.8.2 测试包；
 3. 升级前自动备份旧版到 `~/HajimiDeck.backup-<时间戳>/` 并生成 `restore.sh`，同时保留已有的 `lsteamclient_shim.dll`、存档与账号数据；
-4. 自动部署核心底座模块、4 个开源延迟加载插件（`wheel_delay.c` 编译产物）、`Deck.dll` / `DeckSkin.dll` / `DeckWeb.dll`，并在缺失时从官方源自动安装 `.NET 8` 运行时与 `me3 v0.13.0`；
-5. 自动初始化 Proton 11 映射与 V15 / V24 模组配置，写入桌面快捷方式与可执行权限，末尾运行只读体检。
+4. 自动部署核心底座模块、4 个开源延迟加载插件（`wheel_delay.c` 编译产物）、`Deck.dll` / `DeckSkin.dll` / `DeckWeb.dll`，并在缺失时自动安装 `.NET 8` 运行时与 `me3 v0.13.0`（失败时明确提示影响并支持重试或临时 HTTP 代理），交互模式下也可一键补装 Flatpak Chrome；
+5. 自动初始化 Proton 11 映射与 V15 / V24 模组配置，主动检测游戏是否误装在 SD 卡或缺少 Proton 11 / 前缀初始化，末尾运行只读体检并输出待办清单。
 6. 安装完成后内置自动更新功能：启动时自动检查 GitHub 最新版本（遇到 `api.github.com` 限流时自动回退网页解析），也可随时按 **Menu/Start → 检查掌机启动器更新** 一键升级。
 
 #### 第 3 步：添加到 Steam 游戏模式
