@@ -192,18 +192,14 @@ try {
         using var account = new AccountService(paths,lobby,redeem,wardrobe);
         var socialHttp = Compat.CreateHttp();
         var socialHandler = Compat.CreateHttpHandler(socialHttp);
-        using var socialClient = Compat.New<LobbyClient>(
-            new object[] { (Func<string>)(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? ""),
-                           LobbyClient.DefaultBase, socialHandler });
-        socialClient.Release = () => lobby.ReleaseId;
+        using var socialClient = new LobbyClient(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
+            LobbyClient.DefaultBase,socialHandler) { Release = () => lobby.ReleaseId };
         var ratings = new RatingsService(paths,socialClient);
         var feedbackSettings = FeedbackSettingsFromEnvironment();
-        var surveys = Compat.New<SurveyService>(
-            new object[] { paths, socialHandler, (Func<FeedbackServiceSettings>)(()=>feedbackSettings),
-                           (Func<string>)(()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? ""),
-                           (Func<ReleaseIdentity>)(()=>ReleaseIdentity.Read(Path.GetDirectoryName(paths.Root) ?? paths.Root)) });
-        var feedbackTracker = Compat.New<FeedbackTrackerService>(
-            new object[] { paths, socialHandler, (Func<FeedbackServiceSettings>)(()=>feedbackSettings) });
+        var surveys = new SurveyService(paths,socialHandler,()=>feedbackSettings,
+            ()=>Environment.GetEnvironmentVariable("HAJIMI_STEAM_ID") ?? "",
+            ()=>ReleaseIdentity.Read(Path.GetDirectoryName(paths.Root) ?? paths.Root));
+        var feedbackTracker = new FeedbackTrackerService(paths,socialHandler,()=>feedbackSettings);
         var records = new BattleRecordsService(paths);
         var saveFiles = new SaveFileService(paths,Path.Combine(home,"save"),()=>false,
             Path.Combine(home,"coop.ini"),()=>Str("account"));
@@ -675,7 +671,7 @@ static class Compat {
     public static HttpMessageHandler CreateHttpHandler(object http) {
         var method = http?.GetType().GetMethod("Handler", BindingFlags.Public | BindingFlags.Instance);
         if (method is not null) {
-            var res = method.Invoke(http, new object[] { (Func<HttpMessageHandler>)(() => new SocketsHttpHandler()) });
+            var res = method.Invoke(http, new object[] { (Func<SocketsHttpHandler>)(() => new SocketsHttpHandler()) });
             if (res is HttpMessageHandler h) return h;
         }
         return new SocketsHttpHandler();

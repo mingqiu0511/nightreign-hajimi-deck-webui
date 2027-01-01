@@ -33,9 +33,10 @@ try {
     var fake = new Fake();
     var lan = new OneClickLanService(paths);
     var party = new LanPartyService(paths, lan, () => false);
-    using var lobby = new LobbyService(paths, lan, new SpecialSteamService(paths,lan),
-        party, null, client: mode=="refresh" ? new LobbyClient(() => ids.Token,baseUri:null,handler:new ReadOnlyAccount()) : mode=="profile" ? new LobbyClient(() => ids.Token,new Uri("https://offline.invalid/"),new Offline()) :
-            test ? new LobbyClient(() => ids.Token,new Uri("https://mock.invalid/"), fake) : null, identity:ids);
+    var lobbyClient = mode=="refresh" ? new LobbyClient(() => ids.Token,baseUri:null,handler:new ReadOnlyAccount())
+        : mode=="profile" ? new LobbyClient(() => ids.Token,new Uri("https://offline.invalid/"),new Offline())
+        : test ? new LobbyClient(() => ids.Token,new Uri("https://mock.invalid/"), fake) : null;
+    using var lobby = CreateLobbyService(paths, lan, new SpecialSteamService(paths,lan), party, lobbyClient, ids);
     Func<SkinService> skins = () => new SkinService(paths);
     var redeem = new SkinRedeemService(new UpdateFeedService(paths,new QuickUpdateService(paths)),skins,f => f());
     using var account = new AccountService(paths,lobby,redeem,skins);
@@ -108,6 +109,26 @@ try {
 finally {
     if(unlocked && mode is ("login" or "sync" or "cloud-upload" or "cloud-restore") && File.Exists(Path.Combine(dir,"account-v1.json")))
         Vault.Save(dir,vault,pass);
+}
+
+static LobbyService CreateLobbyService(DataPaths paths, OneClickLanService lan, SpecialSteamService special,
+    LanPartyService party, LobbyClient client, LobbyIdentity identity) {
+    var positional = new object[] { paths, lan, special, party, null };
+    var named = new Dictionary<string, object> { ["client"] = client, ["identity"] = identity };
+    foreach (var ctor in typeof(LobbyService).GetConstructors()) {
+        var ps = ctor.GetParameters();
+        var args = new object[ps.Length];
+        bool ok = true;
+        for (int i = 0; i < ps.Length; i++) {
+            var p = ps[i];
+            if (i < positional.Length) args[i] = positional[i];
+            else if (named.TryGetValue(p.Name ?? "", out var nv)) args[i] = nv;
+            else if (p.HasDefaultValue) args[i] = p.DefaultValue;
+            else { ok = false; break; }
+        }
+        if (ok) return (LobbyService)ctor.Invoke(args);
+    }
+    throw new MissingMethodException(nameof(LobbyService), ".ctor");
 }
 
 sealed class Fake : HttpMessageHandler {
