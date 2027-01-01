@@ -24,7 +24,7 @@ CORE_PY_FILES = (
     "autosync.py", "cloud.py", "deck.py", "deck_friends.py", "deck_gamescope.py",
     "deck_performance.py", "launch_diag.py", "deck_skins.py", "deck_update.py", "full_profile.py",
     "full_trials.py", "lowvram.py", "mmv_profile.py", "plugin_trials.py",
-    "prepare_view.py", "relic_profile.py", "saves.py", "session_key.py",
+    "prepare_view.py", "relic_profile.py", "saves.py", "session_key.py", "steam_resume.py",
 )
 CORE_EXTRA_SOURCES = (
     "wheel_delay.c", "v24_stagger.c", "Deck.csproj", "Program.cs", "Cloud.cs", "Profile.cs",
