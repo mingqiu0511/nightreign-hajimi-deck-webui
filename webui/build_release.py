@@ -1021,6 +1021,11 @@ def build_release(project_root: Path | str = ROOT, output: Path | str | None = N
     installer = output / "install-steamdeck.sh"
     installer.write_text(_installer(), encoding="utf-8", newline="\n")
     installer.chmod(0o755)
+    installer_desktop = project_root / "Install-HajimiDeck.desktop"
+    if installer_desktop.is_file():
+        dst_desktop = output / "Install-HajimiDeck.desktop"
+        _copy_file(installer_desktop, dst_desktop, Path("Install-HajimiDeck.desktop"))
+        dst_desktop.chmod(0o755)
     (output / "COMPAT_BUILD_STATUS.txt").write_text(shim_status + "\n", encoding="utf-8", newline="\n")
     (output / "README.md").write_text(_release_readme(), encoding="utf-8", newline="\n")
     _write_checksums(output)

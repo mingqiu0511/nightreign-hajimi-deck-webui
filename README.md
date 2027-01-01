@@ -102,28 +102,28 @@ flowchart LR
 
 ---
 
-### 方式二：手动一步步安装（Steam Deck 桌面模式）
+### 方式二：小白推荐 —— 双击图形入口或一条命令交互安装（Steam Deck 桌面模式）
 
-#### 第 1 步：准备前置环境
-1. 在 Steam Deck 上安装正版《艾尔登法环：黑夜君临》，并至少启动过一次以初始化 Proton 前缀。
-2. 从上方官方链接下载原版基米包，将原版 `Launcher/App` 整个目录（内含 `WebRoot/`、`Data/`、`LauncherMaintenance/` 与 `NightreignModLauncher.Core.dll`、`NightreignModLauncher.Infrastructure.dll`）拷贝到 Deck 的：
-   ```text
-   ~/HajimiMod/Launcher/App
-   ```
-   > 如果你的 Deck 之前已经部署过旧版 `~/HajimiDeck`（已有 `~/HajimiDeck/WebRoot` 和 `~/HajimiDeck/webui/app/` 下的原版 DLL），安装脚本会自动识别并原地升级，无需重新拷贝。
-3. 确认已安装 Flatpak 版 Google Chrome（若未安装，在 Konsole 执行）：
-   ```bash
-   flatpak install -y flathub com.google.Chrome
-   ```
+#### 第 1 步：准备原版基米包（2.8.1）与游戏
+1. 在 Steam Deck **内盘**安装正版《艾尔登法环：黑夜君临》，在 Steam 库「工具」中安装 **Proton 11.0**，并至少启动过一次原版游戏进入主菜单再退出。
+2. 从上方官方链接下载 **2.8.1 原版基米包**并解压，放到 Deck 任意常见位置即可（主文件夹 `~/HajimiMod`、桌面、下载目录或 SD 卡都可以，安装向导会自动搜索，找不到也能弹窗点选文件夹）。
+   > 如果你的 Deck 之前已经部署过旧版 `~/HajimiDeck`，安装脚本会自动识别并原地升级，无需重新拷贝。
 
-#### 第 2 步：一条命令进入一键交互式安装向导
-在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行（自动拉取最新发行包、宽搜原版基米包路径、校验版本、补齐 Chrome / `.NET 8` / `ME3` 并在网络超时时支持重试或临时代理）：
+#### 第 2 步：运行一键中文交互式安装向导（两种方式任选其一）
+
+**方法 A：双击直接安装（零命令，推荐）**
+1. 在 Steam Deck 桌面模式浏览器点击下载：[Install-HajimiDeck.desktop（一键安装入口）](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases/latest/download/Install-HajimiDeck.desktop)。
+2. 打开下载目录，直接**双击** `Install-HajimiDeck.desktop`（显示名称为 **一键安装 HajimiDeck WebUI**）。
+3. 首次双击时 SteamOS/KDE 会弹出安全确认提示，点**「继续 / Continue」**即可自动弹出终端进入中文安装向导，按提示一路回车完成（装完后按回车关闭窗口）。
+
+**方法 B：在 Konsole 终端粘贴 1 句命令**
+在 Steam Deck 桌面模式打开 **Konsole** 终端，直接粘贴运行：
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/mingqiu0511/nightreign-hajimi-deck-webui/main/setup.sh)
 ```
 
-> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，进入目录运行 `./install-steamdeck.sh`（终端直接运行会自动进入中文交互向导；自动化/静默调用可加 `-y` / `--non-interactive`）。
+> 也可以手动到 [Releases 页面](https://github.com/mingqiu0511/nightreign-hajimi-deck-webui/releases) 下载 `HajimiDeck-WebUI-Release.tar.gz`（或 `.zip`）后解压，双击里面的 `Install-HajimiDeck.desktop` 或在终端运行 `./install-steamdeck.sh`（自动化/静默调用可加 `-y` / `--non-interactive`）。
 
 安装脚本会自动完成（支持全新 Steam Deck 一键冷装与旧版原地升级）：
 1. 校验 `SHA256SUMS.txt` 文件完整性（跳过校验可加 `--skip-verify`，离线跳过运行时下载可加 `--skip-runtime`）；

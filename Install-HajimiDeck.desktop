@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=一键安装 HajimiDeck WebUI
+Name[zh_CN]=一键安装 HajimiDeck WebUI
+Comment=双击打开终端并进入 HajimiDeck WebUI 中文交互式安装向导
+Exec=bash -c "curl -fL --retry 2 --connect-timeout 15 https://raw.githubusercontent.com/mingqiu0511/nightreign-hajimi-deck-webui/main/setup.sh -o /tmp/hajimi-setup.sh && bash /tmp/hajimi-setup.sh || echo '下载或安装未完成，请检查网络或查看上方提示'; echo; read -r -p '按回车键关闭窗口...'"
+Terminal=true
+Icon=system-software-install
+Categories=Game;Utility;
