@@ -75,6 +75,12 @@ textarea {
   -webkit-user-select: text;
 }
 
+select option,
+select optgroup {
+  background-color: #161412 !important;
+  color: #efe7d6 !important;
+}
+
 /* --- Refined Dark-Gold Focus Ring --- */
 .deck-focus {
   outline: 1.5px solid rgba(227, 192, 128, 0.92) !important;

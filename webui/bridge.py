@@ -2260,7 +2260,7 @@ class Bridge:
             if path.is_file() and not path.is_symlink():
                 stat = path.stat()
                 status["sources"].append(dict(id=folder.name+"/"+file, account=folder.name,
-                    kind="steam" if file==self.saves.ORIGINAL else "mod", extension=path.suffix[1:],
+                    kind="official" if file==self.saves.ORIGINAL else "seamless", extension=path.suffix[1:],
                     bytes=stat.st_size, modifiedAt=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()))
         return status
 
