@@ -402,8 +402,9 @@ textarea {
   box-shadow: 0 0 14px rgba(217, 181, 116, 0.35);
 }
 
-/* --- Steam Deck Self-Update Dialog --- */
-#deck-update-backdrop {
+/* --- Steam Deck Self-Update & Diagnostics Dialogs --- */
+#deck-update-backdrop,
+#deck-diag-backdrop {
   position: fixed;
   inset: 0 0 var(--deck-bar-h) 0;
   z-index: 99991;
@@ -414,11 +415,13 @@ textarea {
   padding: 18px;
 }
 
-#deck-update-backdrop.open {
+#deck-update-backdrop.open,
+#deck-diag-backdrop.open {
   display: flex;
 }
 
-#deck-update-dialog {
+#deck-update-dialog,
+#deck-diag-dialog {
   width: min(620px, 92vw);
   max-height: 76vh;
   display: flex;

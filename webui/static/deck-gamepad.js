@@ -52,6 +52,7 @@
   ].join(",");
 
   var MODAL_SELECTORS = [
+    "#deck-diag-backdrop.open",
     "#deck-update-backdrop.open",
     "#deck-select-backdrop.open",
     "#deck-quick-menu-backdrop.open",
@@ -75,6 +76,7 @@
   var selectBackdrop = null;
   var selectTarget = null;
   var updateBackdrop = null;
+  var diagBackdrop = null;
   var updateInfo = null;
   var updatePollTimer = null;
   var updateBusy = false;
@@ -538,6 +540,7 @@
         '    <button type="button" class="deck-qm-btn" data-qm="friends">打开好友 / 私信</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="inbox">打开站内信</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="selfupdate">检查掌机启动器更新</button>' +
+        '    <button type="button" class="deck-qm-btn" data-qm="collectlogs">导出排障日志</button>' +
         '    <button type="button" class="deck-qm-btn danger" data-qm="abortlaunch">终止当前游戏启动</button>' +
         '    <button type="button" class="deck-qm-btn" data-qm="reload">刷新启动器界面</button>' +
         '    <button type="button" class="deck-qm-btn danger" data-qm="exit">退出基米包启动器</button>' +
@@ -571,6 +574,8 @@
           if (m) m.click();
         } else if (act === "selfupdate") {
           checkSelfUpdate(true);
+        } else if (act === "collectlogs") {
+          collectDiagnosticReport();
         } else if (act === "abortlaunch") {
           deckRpc("launch.cancelPreparation", {}).then(function (r) {
             if (!r || !r.ok || !r.data || !r.data.cancelled) {
@@ -627,6 +632,85 @@
       clearInterval(updatePollTimer);
       updatePollTimer = null;
     }
+  }
+
+  function closeDiagDialog() {
+    if (!diagBackdrop || !diagBackdrop.classList.contains("open")) return false;
+    diagBackdrop.classList.remove("open");
+    clearFocus();
+    scheduleAutoFocus(40);
+    return true;
+  }
+
+  function openDiagDialog(title, badge, meta, bodyText) {
+    if (!diagBackdrop) {
+      diagBackdrop = document.createElement("div");
+      diagBackdrop.id = "deck-diag-backdrop";
+      diagBackdrop.innerHTML =
+        '<div id="deck-diag-dialog" role="dialog" aria-label="排障日志导出">' +
+        '  <div class="deck-upd-head">' +
+        '    <div class="deck-upd-title"></div>' +
+        '    <div class="deck-upd-ver"></div>' +
+        '  </div>' +
+        '  <div class="deck-upd-meta"></div>' +
+        '  <div class="deck-upd-notes" tabindex="0"></div>' +
+        '  <div class="deck-upd-actions">' +
+        '    <button type="button" class="deck-upd-btn primary" data-diag="close">关闭</button>' +
+        '  </div>' +
+        '</div>';
+      document.body.appendChild(diagBackdrop);
+      diagBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === diagBackdrop || (ev.target && ev.target.closest && ev.target.closest("[data-diag='close']"))) {
+          closeDiagDialog();
+        }
+      });
+    }
+    diagBackdrop.querySelector(".deck-upd-title").textContent = title || "排障日志导出";
+    diagBackdrop.querySelector(".deck-upd-ver").textContent = badge || "";
+    diagBackdrop.querySelector(".deck-upd-meta").textContent = meta || "";
+    diagBackdrop.querySelector(".deck-upd-notes").textContent = bodyText || "";
+    diagBackdrop.classList.add("open");
+    clearFocus();
+    scheduleAutoFocus(40);
+  }
+
+  function collectDiagnosticReport() {
+    openDiagDialog("正在收集排障日志...", "请稍候", "仅收集环境与脱敏报错信息，不包含密码、令牌或存档。", "正在运行环境自检并汇总近期错误日志...");
+    deckRpc("diagnostics.collectReport", { copyToDesktop: true })
+      .then(function (res) {
+        if (!res || !res.ok || !res.data) {
+          var errMsg = (res && res.error && res.error.message) || "收集日志失败，请在桌面模式终端运行 python3 ~/HajimiDeck/webui/collect_logs.py";
+          openDiagDialog("排障日志收集失败", "ERROR", "", errMsg);
+          return;
+        }
+        var d = res.data;
+        var lines = [];
+        if (d.desktopPath) lines.push("【桌面副本】" + d.desktopPath);
+        if (d.path) lines.push("【日志路径】" + d.path);
+        if (!d.path && !d.desktopPath) lines.push("（预览模式未写入磁盘）");
+        lines.push("");
+        lines.push("【自动诊断摘要】");
+        var hs = Array.isArray(d.highlights) ? d.highlights : [];
+        for (var i = 0; i < hs.length; i++) {
+          lines.push((i + 1) + ". " + hs[i]);
+        }
+        lines.push("");
+        lines.push("请把生成的 .txt 文件发送给开发者排查，内容已自动脱敏。");
+        openDiagDialog(
+          "排障日志已导出",
+          d.overall || "OK",
+          d.bytes ? ("文件大小：" + formatBytes(d.bytes) + " · 已自动脱敏") : "已自动脱敏",
+          lines.join("\n")
+        );
+      })
+      .catch(function () {
+        openDiagDialog(
+          "排障日志收集失败",
+          "ERROR",
+          "",
+          "无法连接本地日志接口，请在桌面模式 Konsole 执行：\npython3 ~/HajimiDeck/webui/collect_logs.py"
+        );
+      });
   }
 
   function closeSelfUpdateDialog() {
@@ -959,6 +1043,7 @@
   }
 
   function handleBack() {
+    if (closeDiagDialog()) return;
     if (closeSelfUpdateDialog()) return;
     if (closeSelectOverlay()) return;
     if (closeQuickMenu()) return;

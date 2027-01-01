@@ -166,6 +166,9 @@ HAJIMI_LAUNCHER_ROOT=/path/to/Launcher/App HAJIMI_DECK_DIR=~/HajimiDeck ./instal
 # 一键环境体检 + 本地 RPC 延迟探针
 python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 
+# 一键收集脱敏排障日志（也可在启动器按 Menu/Start → 导出排障日志）
+python3 ~/HajimiDeck/webui/collect_logs.py
+
 # 一键回滚到升级前的版本（路径在安装日志中会提示）
 ~/HajimiDeck.backup-<时间戳>/restore.sh
 
@@ -188,7 +191,7 @@ python3 ~/HajimiDeck/webui/doctor.py --probe-rpc
 | **LT / RT** | 切换页内子标签或快速翻屏 |
 | **右摇杆** | 平滑上下滚动当前内容区 |
 | **View（Select）** | 一键跳转顶栏（账号头像、好友、站内信），再按返回正文 |
-| **Menu（Start）** | 打开 Steam Deck 快捷菜单（首页 / 账号 / 好友私信 / 站内信 / 刷新界面 / 退出启动器） |
+| **Menu（Start）** | 打开 Steam Deck 快捷菜单（首页 / 账号 / 好友私信 / 站内信 / 导出排障日志 / 刷新界面 / 退出启动器） |
 
 ---
 

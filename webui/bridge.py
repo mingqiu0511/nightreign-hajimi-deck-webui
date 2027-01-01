@@ -24,8 +24,9 @@ import uuid
 import weakref
 
 if __package__:
-    from . import lan_compat
+    from . import collect_logs, lan_compat
 else:
+    import collect_logs
     import lan_compat
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -801,6 +802,8 @@ class Bridge:
         )
         self.cache = {}
         self.epoch = 0
+        self.recent_errors = []
+        self._error_lock = threading.Lock()
         self.inventory_cache = None
         self.profile_cache = None
         self.extra = ROOT/"webui/app/DeckWeb.dll"
@@ -953,6 +956,8 @@ class Bridge:
                 return dict(message="没有正在准备的启动", cancelled=False)
             if command == "launch.status":
                 return self.status()
+            if command == "diagnostics.collectReport":
+                return self.collect_diagnostic_report(payload)
             if command.startswith("window."):
                 return self.window(command, payload)
             # Rendering the shell must not wait for a cloud transfer or account lookup.
@@ -988,12 +993,16 @@ class Bridge:
                 if read_only(command, payload):
                     return local_urls(self.dispatch(command, payload))
                 return local_urls(self.write(command, payload))
-        except CommandError:
+        except CommandError as exc:
+            if exc.code not in ("UNSUPPORTED", "NOT_FOUND"):
+                self._record_error(command, exc.code, str(exc))
             raise
-        except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+            self._record_error(command, exc, str(exc))
             raise CommandError("INVALID_ARGUMENT", "参数或本地数据格式不正确") from None
         except Exception as exc:
             # Do not echo subprocess output, private messages or credentials.
+            self._record_error(command, exc, str(exc))
             message = str(exc) if type(exc) is RuntimeError else "操作未完成，请检查掌机组件及网络状态"
             raise CommandError("COMMAND_FAILED", message) from None
 
@@ -1141,6 +1150,31 @@ class Bridge:
         _atomic_bytes(path, data)
         result.update(written=True, path=str(path), bytes=len(data))
         return result
+
+    def _record_error(self, command, exc, detail="", returncode=None):
+        exc_name = type(exc).__name__ if isinstance(exc, BaseException) else str(exc)
+        if self.preview:
+            clean = collect_logs.sanitize_text(str(detail or "")).replace("\r", " ").replace("\n", " | ")[:240]
+            stamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            line = f"{stamp} cmd={command} err={exc_name}" + (f" rc={returncode}" if returncode is not None else "") + (f" detail={clean}" if clean else "")
+        else:
+            line = collect_logs.record_bridge_error(ROOT, command, exc_name, detail=detail, returncode=returncode)
+        with self._error_lock:
+            self.recent_errors.append(line)
+            if len(self.recent_errors) > 50:
+                del self.recent_errors[:-50]
+
+    def collect_diagnostic_report(self, payload=None):
+        payload = payload if isinstance(payload, dict) else {}
+        with self._error_lock:
+            mem = list(self.recent_errors)
+        return collect_logs.collect_and_save(
+            ROOT,
+            self.webroot,
+            preview=self.preview,
+            copy_to_desktop=bool(payload.get("copyToDesktop", True)),
+            memory_errors=mem,
+        )
 
     def _self_update_status_view(self):
         with self.self_update_lock:
@@ -2112,7 +2146,8 @@ class Bridge:
             if not self.preview and self.extra.is_file():
                 try:
                     return self.native(c, {})
-                except (CommandError, subprocess.TimeoutExpired, OSError):
+                except (CommandError, subprocess.TimeoutExpired, OSError) as exc:
+                    self._record_error(c, exc, str(exc))
                     state["message"] = "离线账号信息"
             if signed and not self.preview:
                 info = camel(json.loads(self.deck.engine("profile")))
@@ -3112,6 +3147,12 @@ class Bridge:
             if result.returncode == 4:
                 unsupported()
             if result.returncode:
+                self._record_error(
+                    c,
+                    "DeckWebExit",
+                    (result.stderr or result.stdout or "").strip()[:240],
+                    returncode=result.returncode,
+                )
                 raise CommandError("COMMAND_FAILED", "原版组件未完成操作，请检查版本、输入及连接")
             output = json.loads(result.stdout.strip().lstrip("\ufeff"))
             if c.startswith("mods.") and c.endswith(".save"):
