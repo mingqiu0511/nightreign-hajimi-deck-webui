@@ -301,7 +301,7 @@ try {
                 "lan.route" => await lan.SetRouteAsync(Read<LanRouteRequest>(),ct),
                 "lan.relays.catalog" => LanConfiguration.PanelRelays(),
                 "lan.relays.load" => RelayShares(),
-                "lan.relays.probe" => await RelayProbeService.ProbeAsync(Read<RelayProbeRequest>().RelayServers,ct),
+                "lan.relays.probe" => await Compat.CallStaticAsync(typeof(RelayProbeService),"ProbeAsync",Read<RelayProbeRequest>().RelayServers,ct),
                 "lan.party.status" => await party.GetStatusAsync(ct),
                 "special.status" => await special.GetStatusAsync(ct),
                 "special.identity.save" => await special.SaveIdentityAsync(Read<SpecialSteamIdentityRequest>(),ct),
@@ -722,6 +722,13 @@ static class Compat {
         }
         try { return m.Invoke(target, call); }
         catch (TargetInvocationException ex) { throw ex.InnerException ?? ex; }
+    }
+
+    public static async Task<object> CallStaticAsync(Type type, string name, params object[] args) {
+        var m = type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(x => x.Name == name && x.GetParameters().Length >= args.Length);
+        if (m is null) throw new NotSupportedException();
+        return await InvokeAsync(null, m, args);
     }
 
     public static async Task<object> CallAsync(object target, string name, object fallback, params object[] args) {
